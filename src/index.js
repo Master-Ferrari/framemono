@@ -88,7 +88,7 @@ export class FrameMono {
     if(held&&item.heldText!==undefined)return item.heldText;
     if(item.type==='menu'){
       const label=buttonText(item.text??'',false,true).slice(1,-1);
-      return item.id===this.menuId?'╭ '+label+' ╮':' ('+label+') ';
+      return item.id===this.menuId?'╭ '+label+'  ':' ('+label+') ';
     }
     return buttonText(item.text??'',held);
   }
@@ -266,6 +266,10 @@ export class FrameMono {
       lines.forEach((line,i)=>{
         this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1});
         if(held&&['button','menu','link'].includes(item.type))this.emboldenButton(item.x,item.y+i,line);
+        if(item.type==='menu'&&item.id===this.menuId&&i===0){
+          const corner=this.grid.cells[item.y]?.[item.x];
+          if(corner){corner.color=p.foreground;corner.embolden=false;}
+        }
       });
       if(item.type==='input'){c.fillStyle=p.line;c.fillRect(item.x*cw,(item.y+1)*ch-1,width*cw,1);}
     }
