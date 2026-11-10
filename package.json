@@ -1,0 +1,15 @@
+{
+  "name": "framemono",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Character-grid canvas UI with native keyboard and form semantics",
+  "exports": "./src/index.js",
+  "scripts": {
+    "test": "node --test",
+    "dev": "node scripts/serve.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
