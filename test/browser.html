@@ -63,6 +63,42 @@ run('drag-selection over an action never activates it',()=>{
  assert(!activated,'selection activated action');selection.removeAllRanges();
 });
 
+
+run('expanded menu is made of text branches and bracketed items',()=>{
+ frame.render([{id:'under',type:'text',x:4,y:3,text:'underlying text'},
+ {id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'minebot'},{text:''}]}]);
+ frame.nodes.get('m').el.click();
+ const lines=frame.selectionText.data.split('\n');
+ assert(lines[2].slice(4,11)==='┌ >SSH<','incorrect expanded trigger');
+ assert(lines[3].slice(4,15)==='├ [minebot]','incorrect branch');
+ assert(lines[4].slice(4,8)==='├ []','empty option lost');
+ assert(!frame.snapshot().includes('underlying'),'menu did not overwrite cells');
+ frame.closeMenu();
+ assert(frame.snapshot().includes('underlying text')&&frame.snapshot().includes('[SSH]'),'closed menu did not restore cells');
+});
+run('pointer hold changes brackets until release outside the surface',()=>{
+ frame.render([{id:'b',type:'button',x:2,y:2,text:'[hold]'}]);
+ const box=frame.element.getBoundingClientRect();
+ frame.selection.dispatchEvent(new PointerEvent('pointerdown',{button:0,clientX:box.left+20,clientY:box.top+36}));
+ assert(frame.snapshot().includes('>hold<'),'pointer hold missing');
+ window.dispatchEvent(new PointerEvent('pointerup'));
+ assert(frame.snapshot().includes('[hold]'),'pointer release missing');
+});
+run('keyboard hold and cancellation apply to menu options too',()=>{
+ frame.render([{id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'minebot'}]}]);
+ frame.nodes.get('m').el.click();const option=frame.menu.children[0];
+ option.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}));
+ assert(frame.snapshot().includes('├ >minebot<'),'option hold missing');
+ window.dispatchEvent(new Event('blur'));
+ assert(frame.snapshot().includes('├ [minebot]')&&frame.snapshot().includes('>SSH<'),'cancellation removed open-state or retained hold');
+ frame.closeMenu();
+});
+run('disabled buttons never enter held state',()=>{
+ frame.render([{id:'b',type:'button',x:2,y:2,text:'[disabled]',disabled:true}]);
+ frame.nodes.get('b').el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+ assert(!frame.snapshot().includes('>disabled<'),'disabled control held');
+});
+
 run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});
 output.textContent=results.join('\n');document.title=results.some(r=>r.startsWith('FAIL'))?'FAIL — framemono':'PASS — framemono';
 </script></html>

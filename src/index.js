@@ -1,6 +1,12 @@
 
 import { Grid, glyphs, widthOf, textWidth, fitText, wrapText } from './grid.js';
 export { Grid, textWidth, fitText, wrapText };
+export function buttonText(text, held = false, bracket = false) {
+  text=String(text);
+  const enclosed=text.startsWith('[')&&text.endsWith(']');
+  const label=enclosed?text.slice(1,-1):text;
+  return enclosed||bracket?(held?'>'+label+'<':'['+label+']'):text;
+}
 const defaults = { background:'#0c0c0d', foreground:'#c1c1c3', line:'#29292c', positive:'#8cad8f', negative:'#c68e94' };
 const css = `
 @font-face{font-family:"PT Mono";src:url("${new URL('./fonts/PTMono-Regular.ttf',import.meta.url).href}") format("truetype");font-style:normal;font-weight:400;font-display:swap}
@@ -18,7 +24,7 @@ button.fm-node:disabled{cursor:default}
 input.fm-node{width:auto;min-width:0;appearance:none}
 input.fm-node:focus{opacity:1;color:var(--fm-ink);background:var(--fm-bg);caret-color:var(--fm-ink)}
 .fm-node::selection{background:#3e4b40;color:var(--fm-ink)}
-.fm-menu{position:absolute;background:var(--fm-bg);border-block:1px solid var(--fm-line);z-index:2}
+.fm-menu{position:absolute;background:var(--fm-bg);border:0;z-index:2}
 .fm-menu button{display:block;width:100%;border:0;background:none;color:var(--fm-ink);text-align:left;padding:0 1ch;font:inherit;line-height:inherit;cursor:pointer}
 .fm-menu button:hover,.fm-menu button:focus{color:var(--fm-pos);outline:0;background:#202023}
 .fm-node:disabled + *{pointer-events:none}
@@ -42,6 +48,18 @@ export class FrameMono {
     this.selectionText=document.createTextNode('');this.selection.append(this.selectionText);
     this.element.append(style,this.canvas,this.layer,this.selection); this.context=this.canvas.getContext('2d');
     const cellAt=e=>{const r=this.element.getBoundingClientRect();return {x:Math.floor((e.clientX-r.left)/this.scale/this.cellWidth),y:Math.floor((e.clientY-r.top)/this.scale/this.cellHeight)};};
+    this.pressed=null;
+    this.selection.addEventListener('pointerdown',e=>{
+      if(e.button!==0)return;
+      const {x,y}=cellAt(e),hit=this.hitAt(x,y);
+      if(hit&&hit.type!=='input'){this.pressed=hit.menuIndex!==undefined?{menuIndex:hit.menuIndex}:{id:hit.id};this.paint();}
+    });
+    this.releaseHold=()=>{if(this.pressed){this.pressed=null;this.paint();}};
+    window.addEventListener('pointerup',this.releaseHold);
+    window.addEventListener('pointercancel',this.releaseHold);
+    window.addEventListener('blur',this.releaseHold);
+    this.releaseKey=e=>{if(e.key===' '||e.key==='Enter')this.releaseHold();};
+    window.addEventListener('keyup',this.releaseKey);
     this.selection.addEventListener('pointermove',e=>{
       const {x,y}=cellAt(e);const hit=this.hitAt(x,y);this.selection.style.cursor=hit?'pointer':'text';
       this.hovered=hit?.id??null;this.menuHover=hit?.menuIndex??null;this.paint();
@@ -63,7 +81,7 @@ export class FrameMono {
     this.fontReady=Promise.resolve().then(()=>document.fonts?.load(`${this.fontSize}px "PT Mono"`)).then(()=>{if(!this.disposed)this.paint();});
   }
   hitAt(x,y){
-    if(this.menuInfo){const m=this.menuInfo;if(x>=m.x&&x<m.x+m.width&&y>=m.y&&y<m.y+m.options.length)return {menuIndex:y-m.y};}
+    if(this.menuInfo){const m=this.menuInfo;if(x>=m.x&&x<m.x+m.width&&y>=m.y&&y<m.y+Math.min(m.visibleRows,m.options.length))return {menuIndex:y-m.y+(m.offset??0)};}
     return [...this.items].reverse().find(i=>['button','link','menu','input'].includes(i.type)&&!i.disabled&&x>=i.x&&x<i.x+(i.width??textWidth(i.text??''))&&y>=i.y&&y<i.y+(i.height??1));
   }
   syncSelection(){
@@ -122,7 +140,9 @@ export class FrameMono {
         current.onActivate?.(e);
       });
       el.addEventListener('input',()=>{entry.item.value=el.value;entry.item.onInput?.(el.value);this.paint();});
-      el.addEventListener('keydown',e=>{if(e.key==='Enter'&&entry.item.type==='input'){e.preventDefault();entry.item.onSubmit?.(el.value);}
+      el.addEventListener('keydown',e=>{
+        if(!entry.item.disabled&&['button','link','menu'].includes(entry.item.type)&&['Enter',' '].includes(e.key)){this.pressed={id:item.id};this.paint();}
+        if(e.key==='Enter'&&entry.item.type==='input'){e.preventDefault();entry.item.onSubmit?.(el.value);}
         if(e.key==='ArrowDown'&&entry.item.type==='menu'){e.preventDefault();this.openMenu(entry.item,el);}});
     }
     entry.item=item;const el=entry.el;
@@ -151,11 +171,14 @@ export class FrameMono {
   openMenu(item,trigger){
     this.closeMenu();this.menuId=item.id;this.menuTrigger=trigger;
     const menu=document.createElement('div');menu.className='fm-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label',item.label??item.text);
-    const options=item.options??[],width=Math.min(this.columns,Math.max(item.width??1,...options.map(o=>textWidth(o.text)+2)));
-    const x=Math.max(0,Math.min(item.x,this.columns-width));
-    const y=item.y+options.length+1<=this.rows?item.y+1:Math.max(0,item.y-options.length);
+    const options=item.options??[];
+    const x=item.x-2,y=item.y+1;
+    const width=Math.max(2,Math.min(this.columns-x,Math.max(2,...options.map(o=>textWidth(buttonText(o.text,false,true))+2))));
+    const visibleRows=Math.max(0,this.rows-y);
     Object.assign(menu.style,{left:x*this.cellWidth+'px',top:y*this.cellHeight+'px',width:width*this.cellWidth+'px',maxHeight:(this.rows-y)*this.cellHeight+'px',overflowY:'auto'});
     options.forEach((option,index)=>{const b=document.createElement('button');b.type='button';b.textContent=option.text;b.setAttribute('role','menuitem');b.disabled=!!option.disabled;
+      b.addEventListener('keydown',e=>{if(!b.disabled&&['Enter',' '].includes(e.key)){this.pressed={menuIndex:index};this.paint();}});
+      b.addEventListener('focus',()=>{if(this.menuInfo){this.menuInfo.offset=Math.max(0,Math.min(index,this.menuInfo.offset??0));if(index>=this.menuInfo.offset+visibleRows)this.menuInfo.offset=index-visibleRows+1;this.paint();}});
       b.onclick=()=>{const current=this.nodes.get(item.id)?.item.options?.[index];this.closeMenu(true);if(current&&!current.disabled)current.onActivate?.();};menu.append(b);});
     menu.addEventListener('keydown',e=>{
       if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;e.preventDefault();
@@ -163,12 +186,12 @@ export class FrameMono {
       const i=buttons.indexOf(document.activeElement);
       const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;buttons[next].focus();
     });
-    this.element.append(menu);this.menu=menu;this.menuInfo={x,y,width,options};menu.style.background='transparent';menu.style.border='0';for(const b of menu.children){b.style.opacity='0';b.addEventListener('focus',()=>this.paint());b.addEventListener('pointerenter',()=>{this.menuHover=[...menu.children].indexOf(b);this.paint();});b.addEventListener('pointerleave',()=>{this.menuHover=null;this.paint();});}this.paint();trigger.setAttribute('aria-expanded','true');menu.querySelector('button:not(:disabled)')?.focus();
+    this.element.append(menu);this.menu=menu;this.menuInfo={x,y,width,options,visibleRows,offset:0};menu.style.background='transparent';menu.style.border='0';for(const b of menu.children){b.style.opacity='0';b.addEventListener('focus',()=>this.paint());b.addEventListener('pointerenter',()=>{this.menuHover=[...menu.children].indexOf(b);this.paint();});b.addEventListener('pointerleave',()=>{this.menuHover=null;this.paint();});}this.paint();trigger.setAttribute('aria-expanded','true');menu.querySelector('button:not(:disabled)')?.focus();
   }
   closeMenu(restoreFocus=false){
     this.menu?.remove();this.menuTrigger?.setAttribute('aria-expanded','false');
     if(restoreFocus)this.menuTrigger?.focus();
-    this.menu=null;this.menuId=null;this.menuTrigger=null;this.menuInfo=null;this.menuHover=null;this.paint();
+    this.menu=null;this.menuId=null;this.menuTrigger=null;this.menuInfo=null;this.menuHover=null;this.pressed=null;this.paint();
   }
   focus(id){this.nodes.get(id)?.el.focus();}
   paint(){
@@ -185,34 +208,35 @@ export class FrameMono {
       if(item.type==='image')continue;
       if(item.type==='input'&&document.activeElement===this.nodes.get(item.id)?.el)continue;
       const value=item.type==='input'?(this.nodes.get(item.id)?.el.value||item.placeholder||''):item.text??'';
-      const text=item.inputType==='password'?'•'.repeat(glyphs(value).length):value;
+      const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);
+      const text=item.inputType==='password'?'•'.repeat(glyphs(value).length):['button','link','menu'].includes(item.type)?buttonText(value,held):value;
       const lines=item.wrap?wrapText(text,width).slice(0,item.height??1):[fitText(text,width,item.ellipsis??true)];
       lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1}));
       if(item.type==='input'){c.fillStyle=p.line;c.fillRect(item.x*cw,(item.y+1)*ch-1,width*cw,1);}
       if(item.id===this.focused&&item.type!=='input'){c.strokeStyle=color;c.setLineDash([2,3]);c.strokeRect(item.x*cw+.5,(item.y+1)*ch-2,width*cw-1,1);c.setLineDash([]);}
+    }
+    if(this.menuInfo){
+      const {x,y,width,options,visibleRows,offset=0}=this.menuInfo;
+      this.grid.write(x,y-1,'┌ ',{color:p.foreground});
+      options.slice(offset,offset+visibleRows).forEach((option,row)=>{
+        const i=row+offset,active=this.menuHover===i||document.activeElement===this.menu.children[i];
+        const held=!option.disabled&&this.pressed?.menuIndex===i;
+        const color=option.disabled?p.foreground:active?(option.intent==='danger'?p.negative:p.positive):p.foreground;
+        this.grid.write(x,y+row,' '.repeat(width),{color:p.foreground});
+        this.grid.write(x,y+row,'├ ',{color:p.foreground});
+        this.grid.write(x+2,y+row,fitText(buttonText(option.text,held,true),width-2),{color,alpha:option.disabled?0.4:1});
+      });
     }
     for(let y=0;y<this.rows;y++)for(let x=0;x<this.columns;x++){
       const cell=this.grid.cells[y][x];if(!cell||cell.continuation)continue;
       c.save();c.beginPath();c.rect(x*cw,y*ch,cell.width*cw,ch);c.clip();
       c.fillStyle=cell.color??p.foreground;c.globalAlpha=cell.alpha??1;c.fillText(cell.glyph,x*cw,(y+.5)*ch,cell.width*cw);c.restore();
     }
-    if(this.menuInfo){
-      const {x,y,width,options}=this.menuInfo;
-      c.fillStyle=p.background;c.fillRect(x*cw,y*ch,width*cw,options.length*ch);
-      options.forEach((option,i)=>{
-        this.grid.write(x,y+i,' '.repeat(width));this.grid.write(x+1,y+i,fitText(option.text,width-2));
-        const active=this.menuHover===i||document.activeElement===this.menu.children[i];
-        c.fillStyle=active?p.positive:p.foreground;
-        let offset=x+1;
-        for(const g of glyphs(fitText(option.text,width-2))){c.fillText(g,offset*cw,(y+i+.5)*ch,widthOf(g)*cw);offset+=widthOf(g);}
-      });
-      c.fillStyle=p.line;c.fillRect(x*cw,y*ch,width*cw,1);c.fillRect(x*cw,(y+options.length)*ch-1,width*cw,1);
-    }
     this.syncSelection();
   }
   /** Draw the current text layer into a parent canvas. DOM controls remain on element. */
   drawTo(context,x=0,y=0,width=this.columns*this.cellWidth,height=this.rows*this.cellHeight){context.drawImage(this.canvas,x,y,width,height);}
   snapshot(){return this.grid.toString();}
-  dispose(){this.closeMenu();window.removeEventListener('resize',this.onWindowResize);document.removeEventListener('pointerdown',this.onOutside);this.element.removeEventListener('keydown',this.onKey);this.element.remove();this.nodes.clear();this.disposed=true;}
+  dispose(){this.closeMenu();window.removeEventListener('pointerup',this.releaseHold);window.removeEventListener('pointercancel',this.releaseHold);window.removeEventListener('blur',this.releaseHold);window.removeEventListener('keyup',this.releaseKey);window.removeEventListener('resize',this.onWindowResize);document.removeEventListener('pointerdown',this.onOutside);this.element.removeEventListener('keydown',this.onKey);this.element.remove();this.nodes.clear();this.disposed=true;}
 }
 

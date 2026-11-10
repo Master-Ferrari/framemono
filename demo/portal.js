@@ -1,4 +1,4 @@
-import { FrameMono, textWidth } from '../src/index.js';
+import { FrameMono, textWidth, buttonText } from '../src/index.js';
 const host=document.querySelector('#surface');
 let screen='home', previous='home', name='', status='', notice='', cols=80, rows=34, grid=false, selected=null, copied=null;
 let keys=[{id:'local',name:'компик'}];
@@ -92,3 +92,13 @@ document.querySelector('#settings').onsubmit=e=>{
 create();
 window.demo={get frame(){return frame;},go,draw};
 
+
+// Demo-only controls outside the surface follow the same hold notation.
+const heldControls=new Map();
+for(const button of document.querySelectorAll('aside button,#settings button')){
+ const hold=()=>{if(!heldControls.has(button)){heldControls.set(button,button.textContent);button.textContent=buttonText(button.textContent,true);}};
+ button.addEventListener('pointerdown',e=>{if(e.button===0)hold();});
+ button.addEventListener('keydown',e=>{if(['Enter',' '].includes(e.key))hold();});
+}
+const releaseControls=()=>{for(const [button,label] of heldControls)button.textContent=label;heldControls.clear();};
+for(const type of ['pointerup','pointercancel','keyup','blur'])window.addEventListener(type,releaseControls);
