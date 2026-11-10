@@ -1,3 +1,4 @@
+import { hasPtMonoGlyph } from './font-coverage.js';
 
 import { Grid, glyphs, widthOf, textWidth, fitText, wrapText } from './grid.js';
 export { Grid, textWidth, fitText, wrapText };
@@ -14,6 +15,8 @@ const css = `
 .fm canvas{position:absolute;inset:0;pointer-events:none}
 .fm-layer{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 .fm-select{position:absolute;inset:0;z-index:3;margin:0;padding:0;border:0;font:inherit;line-height:inherit;white-space:pre;overflow:hidden;color:transparent;user-select:text;cursor:text;font-variant-ligatures:none}
+.fm-fallback{display:inline-block;text-align:left;letter-spacing:0;vertical-align:top;overflow:visible}
+.fm-fallback>span{display:inline-block;position:relative;left:50%;transform:translateX(-50%);letter-spacing:0}
 .fm-select::selection{background:#526c5980;color:transparent}
 .fm-node:focus{z-index:4}
 input.fm-node:focus{pointer-events:auto}
@@ -86,7 +89,6 @@ export class FrameMono {
   }
   actionWidth(item){
     const text=fitText(this.displayText(item),item.width??Math.max(1,textWidth(this.displayText(item))),item.ellipsis??true);
-    if(item.natural&&this.context){this.context.font=`${this.fontSize}px ${this.fontFamily}`;return Math.ceil(this.context.measureText(text.trimEnd()).width/this.cellWidth);}
     return textWidth(text.trimEnd());
   }
   hitAt(x,y){
@@ -104,10 +106,32 @@ export class FrameMono {
     const text=this.grid.cells.map(row=>row.map(c=>c?.continuation?'':c?.glyph??' ').join('')).join('\n');
     if(this.selectionText.data===text)return;
     const selection=window.getSelection();
-    const inside=selection?.anchorNode===this.selectionText&&selection?.focusNode===this.selectionText;
-    const anchor=selection?.anchorOffset,focus=selection?.focusOffset;
+    const inside=selection&&this.selection.contains(selection.anchorNode)&&this.selection.contains(selection.focusNode);
+    const offset=(node,n)=>{const range=document.createRange();range.selectNodeContents(this.selection);range.setEnd(node,n);return range.toString().length;};
+    const anchor=inside?offset(selection.anchorNode,selection.anchorOffset):0;
+    const focus=inside?offset(selection.focusNode,selection.focusOffset):0;
     this.selectionText.data=text;
-    if(inside)selection.setBaseAndExtent(this.selectionText,Math.min(anchor,text.length),this.selectionText,Math.min(focus,text.length));
+    const fragment=document.createDocumentFragment();let pending='',special=false;
+    const flush=()=>{if(pending){fragment.append(document.createTextNode(pending));pending='';}};
+    this.grid.cells.forEach((row,y)=>{
+      for(const cell of row){
+        if(cell?.continuation)continue;
+        const glyph=cell?.glyph??' ';
+        if(cell&&!hasPtMonoGlyph(glyph)){
+          special=true;flush();
+          const box=document.createElement('span');box.className='fm-fallback';
+          box.style.width=(cell.width*this.cellWidth)+'px';
+          const ink=document.createElement('span');ink.textContent=glyph;box.append(ink);fragment.append(box);
+        }else pending+=glyph;
+      }
+      if(y<this.rows-1)pending+='\n';
+    });flush();
+    this.selection.replaceChildren(special?fragment:this.selectionText);
+    if(inside){
+      const locate=offset=>{const walker=document.createTreeWalker(this.selection,NodeFilter.SHOW_TEXT);let node,last;while(node=walker.nextNode()){last=node;if(offset<=node.length)return [node,offset];offset-=node.length;}return [last,last?.length??0];};
+      const [a,ao]=locate(Math.min(anchor,text.length)),[f,fo]=locate(Math.min(focus,text.length));
+      if(a&&f)selection.setBaseAndExtent(a,ao,f,fo);
+    }
   }
   getElement(){return this.element;}
   mount(parent){parent.append(this.element);return this;}
@@ -227,7 +251,7 @@ export class FrameMono {
       const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);
       const text=item.inputType==='password'?'•'.repeat(glyphs(value).length):['button','link','menu'].includes(item.type)?this.displayText(item):value;
       const lines=item.wrap?wrapText(text,width).slice(0,item.height??1):[fitText(text,width,item.ellipsis??true)];
-      lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1,natural:!!item.natural}));
+      lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1}));
       if(item.type==='input'){c.fillStyle=p.line;c.fillRect(item.x*cw,(item.y+1)*ch-1,width*cw,1);}
     }
     if(this.menuInfo){
@@ -243,18 +267,16 @@ export class FrameMono {
       });
     }
     for(let y=0;y<this.rows;y++)for(let x=0;x<this.columns;x++){
-      const cell=this.grid.cells[y][x];if(!cell||cell.continuation||cell.natural)continue;
-      c.save();c.beginPath();c.rect(x*cw,y*ch,cell.width*cw,ch);c.clip();
-      c.fillStyle=cell.color??p.foreground;c.globalAlpha=cell.alpha??1;c.fillText(cell.glyph,x*cw,(y+.5)*ch,cell.width*cw);c.restore();
+      const cell=this.grid.cells[y][x];if(!cell||cell.continuation)continue;
+      c.save();c.fillStyle=cell.color??p.foreground;c.globalAlpha=cell.alpha??1;
+      if(!hasPtMonoGlyph(cell.glyph)){
+        c.textAlign='center';c.fillText(cell.glyph,(x+cell.width/2)*cw,(y+.5)*ch);
+      }else{
+        c.beginPath();c.rect(x*cw,y*ch,cell.width*cw,ch);c.clip();
+        c.fillText(cell.glyph,x*cw,(y+.5)*ch,cell.width*cw);
+      }
+      c.restore();
     }
-    // Specimen mode: shape the entire label with native font advances, no maxWidth.
-    for(const item of this.items.filter(i=>i.natural)){
-      const active=item.id===this.focused||item.id===this.hovered;
-      c.fillStyle=active?(item.intent==='danger'?p.negative:p.positive):item.color??p.foreground;
-      c.globalAlpha=item.disabled?0.4:1;
-      c.fillText(['button','menu','link'].includes(item.type)?this.displayText(item):item.text??'',item.x*cw,(item.y+.5)*ch);
-    }
-    c.globalAlpha=1;
     this.syncSelection();
   }
   /** Draw the current text layer into a parent canvas. DOM controls remain on element. */

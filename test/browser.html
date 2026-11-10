@@ -122,6 +122,27 @@ run('custom held label is rendered without changing the default style',()=>{
  assert(frame.snapshot().includes('[SSH]'),'resting label not restored');
 });
 
+
+run('fallback glyphs have separate centered one-cell elements without scaling',()=>{
+ frame.render([{id:'sample',type:'text',x:2,y:2,text:'【SSH】'}]);
+ const boxes=[...frame.selection.querySelectorAll('.fm-fallback')];
+ assert(boxes.length===2,'fallback glyphs not separated');
+ for(const box of boxes){
+   const b=box.getBoundingClientRect(),ink=box.firstChild.getBoundingClientRect();
+   assert(b.width===8,'fallback changed cell width');
+   assert(Math.abs((b.left+b.right)/2-(ink.left+ink.right)/2)<0.1,'glyph is not centered');
+   const transform=getComputedStyle(box.firstChild).transform;assert(transform==='none'||new DOMMatrix(transform).a===1&&new DOMMatrix(transform).d===1,'glyph scaled');
+ }
+ assert(frame.selection.textContent===frame.selectionText.data,'copy text changed');
+});
+run('selection across fallback spans survives rerender',()=>{
+ const selection=window.getSelection(),first=frame.selection.querySelector('.fm-fallback span').firstChild;
+ const last=[...frame.selection.querySelectorAll('.fm-fallback span')].at(-1).firstChild;
+ selection.setBaseAndExtent(first,0,last,1);assert(selection.toString()==='【SSH】','split-span selection failed');
+ frame.render([{id:'sample',type:'text',x:2,y:2,text:'【SSH】'},{id:'extra',type:'text',x:0,y:4,text:'update'}]);
+ assert(selection.toString()==='【SSH】','selection lost across fallback spans');selection.removeAllRanges();
+});
+
 run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});
 output.textContent=results.join('\n');document.title=results.some(r=>r.startsWith('FAIL'))?'FAIL — framemono':'PASS — framemono';
 </script></html>
