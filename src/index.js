@@ -86,6 +86,7 @@ export class FrameMono {
   }
   actionWidth(item){
     const text=fitText(this.displayText(item),item.width??Math.max(1,textWidth(this.displayText(item))),item.ellipsis??true);
+    if(item.natural&&this.context){this.context.font=`${this.fontSize}px ${this.fontFamily}`;return Math.ceil(this.context.measureText(text.trimEnd()).width/this.cellWidth);}
     return textWidth(text.trimEnd());
   }
   hitAt(x,y){
@@ -226,7 +227,7 @@ export class FrameMono {
       const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);
       const text=item.inputType==='password'?'•'.repeat(glyphs(value).length):['button','link','menu'].includes(item.type)?this.displayText(item):value;
       const lines=item.wrap?wrapText(text,width).slice(0,item.height??1):[fitText(text,width,item.ellipsis??true)];
-      lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1}));
+      lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1,natural:!!item.natural}));
       if(item.type==='input'){c.fillStyle=p.line;c.fillRect(item.x*cw,(item.y+1)*ch-1,width*cw,1);}
     }
     if(this.menuInfo){
@@ -242,10 +243,18 @@ export class FrameMono {
       });
     }
     for(let y=0;y<this.rows;y++)for(let x=0;x<this.columns;x++){
-      const cell=this.grid.cells[y][x];if(!cell||cell.continuation)continue;
+      const cell=this.grid.cells[y][x];if(!cell||cell.continuation||cell.natural)continue;
       c.save();c.beginPath();c.rect(x*cw,y*ch,cell.width*cw,ch);c.clip();
       c.fillStyle=cell.color??p.foreground;c.globalAlpha=cell.alpha??1;c.fillText(cell.glyph,x*cw,(y+.5)*ch,cell.width*cw);c.restore();
     }
+    // Specimen mode: shape the entire label with native font advances, no maxWidth.
+    for(const item of this.items.filter(i=>i.natural)){
+      const active=item.id===this.focused||item.id===this.hovered;
+      c.fillStyle=active?(item.intent==='danger'?p.negative:p.positive):item.color??p.foreground;
+      c.globalAlpha=item.disabled?0.4:1;
+      c.fillText(['button','menu','link'].includes(item.type)?this.displayText(item):item.text??'',item.x*cw,(item.y+.5)*ch);
+    }
+    c.globalAlpha=1;
     this.syncSelection();
   }
   /** Draw the current text layer into a parent canvas. DOM controls remain on element. */
