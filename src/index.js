@@ -9,29 +9,6 @@ export function buttonText(text, held = false, bracket = false) {
   return enclosed||bracket?'('+label+')':text;
 }
 const defaults = { background:'#0c0c0d', foreground:'#c1c1c3', line:'#29292c', positive:'#8cad8f', negative:'#c68e94' };
-const css = `
-@font-face{font-family:"PT Mono";src:url("${new URL('./fonts/PTMono-Regular.ttf',import.meta.url).href}") format("truetype");font-style:normal;font-weight:400;font-display:swap}
-.fm{position:relative;isolation:isolate;flex:none;color-scheme:dark}
-.fm canvas{position:absolute;inset:0;pointer-events:none}
-.fm-layer{position:absolute;inset:0;overflow:hidden;pointer-events:none}
-.fm-select{position:absolute;inset:0;z-index:3;margin:0;padding:0;border:0;font:inherit;line-height:inherit;white-space:pre;overflow:hidden;color:transparent;user-select:text;cursor:default;font-variant-ligatures:none}
-.fm-fallback{display:inline-block;text-align:left;letter-spacing:0;vertical-align:top;overflow:visible}
-.fm-fallback>span{display:inline-block;position:relative;left:50%;transform:translateX(-50%);letter-spacing:0}
-.fm-select::selection{background:#526c5980;color:transparent}
-.fm-node:focus{z-index:4}
-input.fm-node:focus{pointer-events:auto}
-.fm-menu{pointer-events:none}
-.fm-node{position:absolute;box-sizing:border-box;margin:0;padding:0;border:0;border-radius:0;background:transparent;color:transparent;font:inherit;line-height:inherit;white-space:pre;overflow:hidden;text-decoration:none;outline:0;opacity:0}
-button.fm-node,a.fm-node{cursor:pointer;text-align:left}
-button.fm-node:disabled{cursor:default}
-input.fm-node{width:auto;min-width:0;appearance:none}
-input.fm-node:focus{opacity:1;color:var(--fm-ink);background:var(--fm-bg);caret-color:var(--fm-ink)}
-.fm-node::selection{background:#3e4b40;color:var(--fm-ink)}
-.fm-menu{position:absolute;background:var(--fm-bg);border:0;z-index:2}
-.fm-menu button{display:block;width:100%;border:0;background:none;color:var(--fm-ink);text-align:left;padding:0 1ch;font:inherit;line-height:inherit;cursor:pointer}
-.fm-menu button:hover,.fm-menu button:focus{color:var(--fm-pos);outline:0;background:#202023}
-.fm-node:disabled + *{pointer-events:none}
-`;
 /** Fixed-cell canvas surface; all coordinates and widths are integer cells. */
 export class FrameMono {
   constructor({ columns=76, rows=34, cellWidth=8, cellHeight=16, fontSize=13,
@@ -46,7 +23,8 @@ export class FrameMono {
     this.element.style.background=this.palette.background;
     this.canvas=document.createElement('canvas'); this.canvas.setAttribute('aria-hidden','true');
     this.layer=document.createElement('div'); this.layer.className='fm-layer';
-    const style=document.createElement('style'); style.textContent=css;
+    const style=document.createElement('link');style.rel='stylesheet';style.href=new URL('./style.css',import.meta.url).href;
+    this.styleReady=new Promise((resolve,reject)=>{style.onload=resolve;style.onerror=()=>reject(new Error('framemono stylesheet failed to load'));});
     this.selection=document.createElement('pre');this.selection.className='fm-select';this.selection.setAttribute('aria-hidden','true');
     this.selectionText=document.createTextNode('');this.selection.append(this.selectionText);
     this.element.append(style,this.canvas,this.layer,this.selection); this.context=this.canvas.getContext('2d');
@@ -81,7 +59,7 @@ export class FrameMono {
     document.addEventListener('pointerdown',this.onOutside);
     this.onKey=e=>{if(e.key==='Escape' && this.menu){e.preventDefault();this.closeMenu(true);}};
     this.element.addEventListener('keydown',this.onKey);
-    this.fontReady=Promise.resolve().then(()=>document.fonts?.load(`${this.fontSize}px "PT Mono"`)).then(()=>{if(!this.disposed)this.paint();});
+    this.fontReady=this.styleReady.then(()=>document.fonts?.load(`${this.fontSize}px "PT Mono"`)).then(()=>{if(!this.disposed)this.paint();});
   }
   displayText(item){
     const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);

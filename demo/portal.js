@@ -1,6 +1,6 @@
 import { FrameMono, textWidth, buttonText } from '../src/index.js';
 const host=document.querySelector('#surface');
-let screen='home', previous='home', name='', status='', notice='', cols=80, rows=34, grid=false, selected=null, copied=null;
+let screen='home', previous='home', name='', status='', notice='', cols=90, rows=30, grid=false, selected=null, copied=null;
 let keys=[{id:'local',name:'компик'}];
 let machines=[{name:'minebot',ram:'2,1/3,0',disk:'8,8/57,1',on:true},{name:'svetik',ram:'0,9/2,0',disk:'2,7/37,7',on:true},{name:'cirocular',ram:'1,0/4,0',disk:'31,8/79,7',on:true}];
 let frame;

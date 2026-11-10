@@ -4,6 +4,7 @@ const output=document.querySelector('#results'),results=[];
 const assert=(ok,message)=>{if(!ok)throw Error(message);};
 const run=(name,fn)=>{try{fn();results.push('PASS '+name);}catch(e){results.push('FAIL '+name+': '+e.message);}};
 const frame=new FrameMono({columns:40,rows:12}).mount(document.querySelector('#fixture'));
+await frame.fontReady;
 const base=()=>[{id:'name',type:'input',x:1,y:1,width:20,value:'начало',label:'name'},{id:'action',type:'button',x:1,y:3,text:'[ok]'}];
 run('focused input and selection survive live data refresh',()=>{
  frame.render(base());const input=frame.nodes.get('name').el;input.focus();input.value='набранный текст';input.setSelectionRange(4,8);
