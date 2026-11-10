@@ -200,6 +200,25 @@ run('scroll region survives updates, focuses offscreen input and clips dropdown'
  assert(canvas.getContext('2d').getImageData(0,0,1,1).data[3]===255,'composite export failed');
  frame.closeMenus();assert(!view.menu,'nested menu remained open');
 });
+run('character scrollbar follows scrolling and supports keyboard navigation',()=>{
+ frame.render([{id:'body',type:'scroll',x:0,y:2,width:40,height:6,items:Array.from({length:30},(_,i)=>({id:'r'+i,type:'text',x:0,y:i,text:'row '+i}))}]);
+ frame.scrollTo('body',0);const entry=frame.getNode('body');assert(getComputedStyle(entry.el).scrollbarWidth==='none','native scrollbar visible');
+ assert(!entry.rail.hidden&&frame.grid.cells[2][39].glyph==='┃'&&frame.grid.cells[7][39].glyph==='│','initial character bar wrong');
+ entry.rail.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));
+ assert(entry.el.scrollTop===384&&frame.grid.cells[7][39].glyph==='┃','End did not move thumb');
+ assert(entry.rail.getAttribute('aria-valuenow')==='24','accessible value stale');
+ entry.rail.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));
+ entry.rail.dispatchEvent(new KeyboardEvent('keydown',{key:'PageDown',bubbles:true}));
+ assert(entry.el.scrollTop===96,'PageDown failed');
+ frame.scrollTo('body',0);const rect=entry.rail.getBoundingClientRect();
+ entry.rail.dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:1,clientY:rect.top+8}));
+ entry.rail.dispatchEvent(new PointerEvent('pointermove',{pointerId:1,clientY:rect.bottom-8}));
+ entry.rail.dispatchEvent(new PointerEvent('pointerup',{pointerId:1}));
+ assert(entry.el.scrollTop===384&&!entry.drag,'drag failed');
+ frame.render([{id:'body',type:'scroll',x:0,y:2,width:40,height:6,items:[]}]);
+ assert(entry.rail.hidden,'unnecessary scrollbar visible');
+ frame.render([]);assert(!entry.rail.isConnected,'orphan scrollbar');
+});
 run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});
 output.textContent=results.join('\n');document.title=results.some(r=>r.startsWith('FAIL'))?'FAIL — framemono':'PASS — framemono';
 </script></html>

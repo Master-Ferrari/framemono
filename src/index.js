@@ -144,7 +144,7 @@ export class FrameMono {
       const signature=options=>JSON.stringify((options??[]).map(o=>[o.text,!!o.disabled]));
       if(!current||current.disabled||current.type!=='menu'||signature(current.options)!==signature(this.menuInfo.options))this.closeMenu();
     }
-    for(const [id,entry] of this.nodes)if(!ids.has(id)){entry.view?.dispose();entry.el.remove();this.nodes.delete(id);}
+    for(const [id,entry] of this.nodes)if(!ids.has(id)){entry.view?.dispose();entry.rail?.remove();entry.el.remove();this.nodes.delete(id);}
     for(const item of this.items)this.reconcile(item);
     this.paint();return this;
   }
@@ -152,7 +152,7 @@ export class FrameMono {
     if(item.type==='scroll'){this.reconcileScroll(item);return;}
     const tag={button:'button',menu:'button',input:'input',link:'a',image:'img'}[item.type]||'span';
     let entry=this.nodes.get(item.id);
-    if(entry && entry.el.tagName.toLowerCase()!==tag){entry.view?.dispose();entry.el.remove();this.nodes.delete(item.id);entry=null;}
+    if(entry && entry.el.tagName.toLowerCase()!==tag){entry.view?.dispose();entry.rail?.remove();entry.el.remove();this.nodes.delete(item.id);entry=null;}
     if(!entry){
       const el=document.createElement(tag);el.className='fm-node';el.dataset.fmId=item.id;
       entry={el,item};this.nodes.set(item.id,entry);this.layer.append(el);
@@ -200,11 +200,11 @@ export class FrameMono {
     if(entry&&!entry.view){entry.el.remove();this.nodes.delete(item.id);entry=null;}
     const children=item.items??[];
     const rows=Math.max(item.height,item.contentRows??0,...children.map(i=>i.y+(i.height??1)+(i.type==='menu'?(i.options?.length??0):0)));
-    const columns=item.width-1; // Reserve one cell for the native scrollbar.
+    const columns=item.width-1; // Reserve one cell for the character scrollbar.
     if(!entry){
       const el=document.createElement('div');el.className='fm-scroll';el.dataset.fmId=item.id;el.tabIndex=0;el.setAttribute('role','region');
       const view=new FrameMono({columns,rows,cellWidth:this.cellWidth,cellHeight:this.cellHeight,fontSize:this.fontSize,fontFamily:this.fontFamily,palette:this.palette,label:item.label??item.id}).mount(el);
-      view.scrollHost=el;entry={el,view,item};this.nodes.set(item.id,entry);this.layer.append(el);
+      view.scrollHost=el;entry={el,view,item};this.nodes.set(item.id,entry);this.layer.append(el);this.createScrollbar(entry);
       el.addEventListener('wheel',e=>{
         if(e.ctrlKey||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;
         if(el.scrollHeight<=el.clientHeight)return;
@@ -212,21 +212,57 @@ export class FrameMono {
         const delta=e.deltaMode===1?e.deltaY*this.cellHeight:e.deltaMode===2?e.deltaY*el.clientHeight:e.deltaY;
         el.scrollTop+=Math.sign(delta)*Math.max(1,Math.round(Math.abs(delta)/this.cellHeight))*this.cellHeight;
       },{passive:false});
-      el.addEventListener('scroll',()=>{view.hovered=null;view.menuHover=null;view.paint();});
+      el.addEventListener('scroll',()=>{view.hovered=null;view.menuHover=null;view.paint();this.updateScrollbar(entry);});
       el.addEventListener('scrollend',()=>{el.scrollTop=Math.round(el.scrollTop/this.cellHeight)*this.cellHeight;});
     }
     entry.item=item;const {el,view}=entry;
-    Object.assign(el.style,{left:item.x*this.cellWidth+'px',top:item.y*this.cellHeight+'px',width:item.width*this.cellWidth+'px',height:item.height*this.cellHeight+'px'});
+    Object.assign(el.style,{left:item.x*this.cellWidth+'px',top:item.y*this.cellHeight+'px',width:columns*this.cellWidth+'px',height:item.height*this.cellHeight+'px'});
     el.setAttribute('aria-label',item.label??item.id);
     if(view.columns!==columns||view.rows!==rows){view.grid=new Grid(columns,rows);view.columns=columns;view.rows=rows;view.resize();}
-    view.render(children);
+    view.render(children);this.updateScrollbar(entry);
     const index=this.items.indexOf(item),next=this.layer.children[index];if(next!==el)this.layer.insertBefore(el,next??null);
+  }
+  scrollbarMetrics(entry){
+    const height=entry.item.height,max=Math.max(0,entry.el.scrollHeight-entry.el.clientHeight);
+    const length=max?Math.max(1,Math.floor(height*entry.el.clientHeight/entry.el.scrollHeight)):height;
+    const travel=height-length,start=max?Math.round(entry.el.scrollTop/max*travel):0;
+    return {height,max,length,travel,start};
+  }
+  createScrollbar(entry){
+    const rail=document.createElement('div');entry.rail=rail;rail.className='fm-scrollbar';rail.tabIndex=0;
+    rail.setAttribute('role','scrollbar');rail.setAttribute('aria-orientation','vertical');rail.setAttribute('aria-valuemin','0');
+    entry.el.id='fm-scroll-'+crypto.randomUUID();rail.setAttribute('aria-controls',entry.el.id);this.layer.append(rail);
+    const rowAt=e=>{const r=rail.getBoundingClientRect();return (e.clientY-r.top)/r.height*entry.item.height;};
+    const set=top=>{entry.el.scrollTop=Math.round(top/this.cellHeight)*this.cellHeight;this.updateScrollbar(entry);};
+    rail.addEventListener('pointerenter',()=>{entry.railHover=true;this.paint();});
+    rail.addEventListener('pointerleave',()=>{entry.railHover=false;this.paint();});
+    rail.addEventListener('pointerdown',e=>{
+      if(e.button!==0)return;e.preventDefault();rail.focus({preventScroll:true});const m=this.scrollbarMetrics(entry),row=rowAt(e);
+      if(row>=m.start&&row<m.start+m.length){entry.drag={row,top:entry.el.scrollTop,pointer:e.pointerId};if(e.isTrusted)rail.setPointerCapture(e.pointerId);}
+      else set(entry.el.scrollTop+(row<m.start?-1:1)*entry.el.clientHeight);
+      this.paint();
+    });
+    rail.addEventListener('pointermove',e=>{if(!entry.drag)return;const m=this.scrollbarMetrics(entry);if(m.travel)set(entry.drag.top+(rowAt(e)-entry.drag.row)/m.travel*m.max);});
+    const release=()=>{entry.drag=null;this.paint();};
+    rail.addEventListener('pointerup',release);rail.addEventListener('pointercancel',release);rail.addEventListener('lostpointercapture',release);
+    rail.addEventListener('keydown',e=>{
+      const m=this.scrollbarMetrics(entry),step={ArrowUp:-this.cellHeight,ArrowDown:this.cellHeight,PageUp:-entry.el.clientHeight,PageDown:entry.el.clientHeight};
+      if(e.key in step){e.preventDefault();set(entry.el.scrollTop+step[e.key]);}
+      else if(e.key==='Home'||e.key==='End'){e.preventDefault();set(e.key==='Home'?0:m.max);}
+    });
+    rail.addEventListener('wheel',e=>{if(e.ctrlKey)return;e.preventDefault();e.stopPropagation();const delta=e.deltaMode===1?e.deltaY*this.cellHeight:e.deltaMode===2?e.deltaY*entry.el.clientHeight:e.deltaY;set(entry.el.scrollTop+delta);},{passive:false});
+  }
+  updateScrollbar(entry){
+    const {rail,item}=entry,m=this.scrollbarMetrics(entry);
+    Object.assign(rail.style,{left:(item.x+item.width-1)*this.cellWidth+'px',top:item.y*this.cellHeight+'px',width:this.cellWidth+'px',height:item.height*this.cellHeight+'px'});
+    rail.hidden=!m.max;rail.setAttribute('aria-label',item.label??'прокрутка');rail.setAttribute('aria-valuemax',String(m.max/this.cellHeight));rail.setAttribute('aria-valuenow',String(Math.round(entry.el.scrollTop/this.cellHeight)));
+    this.paint();
   }
   getNode(id){
     if(this.nodes.has(id))return this.nodes.get(id);
     for(const entry of this.nodes.values()){const found=entry.view?.getNode(id);if(found)return found;}
   }
-  scrollTo(id,row=0){const entry=this.getNode(id);if(!entry?.view)throw new Error('unknown scroll region');entry.el.scrollTop=Math.max(0,row)*this.cellHeight;return this;}
+  scrollTo(id,row=0){const entry=this.getNode(id);if(!entry?.view)throw new Error('unknown scroll region');entry.el.scrollTop=Math.max(0,row)*this.cellHeight;this.updateScrollbar(entry);return this;}
   closeMenus(){this.closeMenu();for(const entry of this.nodes.values())entry.view?.closeMenus();}
   openMenu(item,trigger){
     this.closeMenu();this.menuId=item.id;this.menuTrigger=trigger;
@@ -272,7 +308,10 @@ export class FrameMono {
     c.fillStyle=p.background;c.fillRect(0,0,this.columns*cw,this.rows*ch);
     c.font=`${this.fontSize}px ${this.fontFamily}`;this.selection.style.letterSpacing=(cw-c.measureText(' ').width)+'px';c.textBaseline='middle';this.grid.clear();
     for(const item of this.items){
-      if(item.type==='scroll')continue;
+      if(item.type==='scroll'){
+        const entry=this.nodes.get(item.id);if(entry?.rail){const m=this.scrollbarMetrics(entry);if(m.max)for(let row=0;row<item.height;row++){const thumb=row>=m.start&&row<m.start+m.length;this.grid.write(item.x+item.width-1,item.y+row,thumb?'┃':'│',{color:thumb?(entry.railHover||entry.drag?p.positive:p.foreground):p.line});}}
+        continue;
+      }
       const width=item.width??Math.max(1,textWidth(['button','link','menu'].includes(item.type)?this.displayText(item):item.text??''));
       const active=item.id===this.hovered||item.type==='menu'&&item.id===this.menuId;
       const color=item.disabled?p.foreground:active&&['button','link','menu','input'].includes(item.type)?(item.intent==='danger'?p.negative:p.positive):item.color??p.foreground;
