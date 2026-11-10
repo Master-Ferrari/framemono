@@ -69,7 +69,7 @@ run('expanded menu is made of text branches and bracketed items',()=>{
  {id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'minebot'},{text:''}]}]);
  frame.nodes.get('m').el.click();
  const lines=frame.selectionText.data.split('\n');
- assert(lines[2].slice(4,11)==='╭ (SSH)','incorrect expanded trigger');
+ assert(lines[2].slice(4,11)==='┌ (SSH)','incorrect expanded trigger');
  assert(lines[3].slice(4,15)==='├ (minebot)','incorrect branch');
  assert(lines[4].slice(4,8)==='╰ ()','empty option lost');
  assert(!frame.snapshot().includes('underlying'),'menu did not overwrite cells');

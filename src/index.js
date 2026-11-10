@@ -265,7 +265,7 @@ export class FrameMono {
     }
     if(this.menuInfo){
       const {x,y,width,options,visibleRows,offset=0}=this.menuInfo;
-      this.grid.write(x,y-1,'╭ ',{color:p.foreground});
+      this.grid.write(x,y-1,'┌ ',{color:p.foreground});
       options.slice(offset,offset+visibleRows).forEach((option,row)=>{
         const i=row+offset,active=this.menuHover===i||document.activeElement===this.menu.children[i];
         const held=!option.disabled&&this.pressed?.menuIndex===i;
