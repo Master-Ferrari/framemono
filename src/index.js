@@ -85,7 +85,9 @@ export class FrameMono {
   }
   displayText(item){
     const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);
-    return held&&item.heldText!==undefined?item.heldText:buttonText(item.text??'',held);
+    if(held&&item.heldText!==undefined)return item.heldText;
+    if(item.type==='menu')return '╭ '+buttonText(item.text??'',false,true).slice(1,-1)+' ╮';
+    return buttonText(item.text??'',held);
   }
   actionWidth(item){
     const text=fitText(this.displayText(item),item.width??Math.max(1,textWidth(this.displayText(item))),item.ellipsis??true);
@@ -247,7 +249,7 @@ export class FrameMono {
     c.fillStyle=p.background;c.fillRect(0,0,this.columns*cw,this.rows*ch);
     c.font=`${this.fontSize}px ${this.fontFamily}`;this.selection.style.letterSpacing=(cw-c.measureText(' ').width)+'px';c.textBaseline='middle';this.grid.clear();
     for(const item of this.items){
-      const width=item.width??Math.max(1,textWidth(item.text??''));
+      const width=item.width??Math.max(1,textWidth(['button','link','menu'].includes(item.type)?this.displayText(item):item.text??''));
       const active=item.id===this.hovered||item.type==='menu'&&item.id===this.menuId;
       const color=item.disabled?p.foreground:active&&['button','link','menu','input'].includes(item.type)?(item.intent==='danger'?p.negative:p.positive):item.color??p.foreground;
       if(item.type==='line'){this.grid.write(item.x,item.y,'─'.repeat(Math.min(width,this.columns)),{color:p.line});continue;}

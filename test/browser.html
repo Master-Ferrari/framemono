@@ -69,12 +69,12 @@ run('expanded menu is made of text branches and bracketed items',()=>{
  {id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'minebot'},{text:''}]}]);
  frame.nodes.get('m').el.click();
  const lines=frame.selectionText.data.split('\n');
- assert(lines[2].slice(4,11)==='  (SSH)','incorrect expanded trigger');
+ assert(lines[2].slice(4,13)==='  ╭ SSH ╮','incorrect expanded trigger');
  assert(lines[3].slice(6,17)==='├ (minebot)','incorrect branch');
  assert(lines[4].slice(6,10)==='╰ ()','empty option lost');
  assert(!frame.snapshot().includes('underlying'),'menu did not overwrite cells');
  frame.closeMenu();
- assert(frame.snapshot().includes('underlying text')&&frame.snapshot().includes('(SSH)'),'closed menu did not restore cells');
+ assert(frame.snapshot().includes('underlying text')&&frame.snapshot().includes('╭ SSH ╮'),'closed menu did not restore cells');
 });
 run('pointer hold changes brackets until release outside the surface',()=>{
  frame.render([{id:'b',type:'button',x:2,y:2,text:'[hold]'}]);
@@ -102,8 +102,8 @@ run('disabled buttons never enter held state',()=>{
 
 run('action hit area excludes reserved whitespace and tracks updated label',()=>{
  frame.render([{id:'m',type:'menu',x:6,y:2,text:'[SSH]',width:12,options:[{text:'one'},{text:'long-name'}]}]);
- assert(frame.hitAt(10,2)?.id==='m'&&!frame.hitAt(11,2),'right padding is clickable');
- assert(frame.nodes.get('m').el.getBoundingClientRect().width===40,'native control includes padding');
+ assert(frame.hitAt(12,2)?.id==='m'&&!frame.hitAt(13,2),'right padding is clickable');
+ assert(frame.nodes.get('m').el.getBoundingClientRect().width===56,'native control includes padding');
  frame.nodes.get('m').el.click();
  assert(frame.hitAt(12,3)?.menuIndex===0&&!frame.hitAt(13,3),'menu padding is clickable');
  assert(!frame.hitAt(6,3),'branch is clickable');
