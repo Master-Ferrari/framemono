@@ -28,7 +28,7 @@ export class FrameMono {
     this.selection=document.createElement('pre');this.selection.className='fm-select';this.selection.setAttribute('aria-hidden','true');
     this.selectionText=document.createTextNode('');this.selection.append(this.selectionText);
     this.element.append(style,this.canvas,this.layer,this.selection); this.context=this.canvas.getContext('2d');
-    const cellAt=e=>{const r=this.element.getBoundingClientRect();return {x:Math.floor((e.clientX-r.left)/this.scale/this.cellWidth),y:Math.floor((e.clientY-r.top)/this.scale/this.cellHeight)};};
+    const cellAt=e=>{const r=this.element.getBoundingClientRect(),scale=r.width/(this.columns*this.cellWidth)||1;return {x:Math.floor((e.clientX-r.left)/scale/this.cellWidth),y:Math.floor((e.clientY-r.top)/scale/this.cellHeight)};};
     this.pressed=null;
     this.selection.addEventListener('pointerdown',e=>{
       if(e.button!==0)return;
@@ -135,6 +135,7 @@ export class FrameMono {
       if(!item.id || ids.has(item.id))throw new Error('every item needs a unique id');
       ids.add(item.id);
       if(![item.x,item.y].every(Number.isInteger))throw new TypeError('coordinates must be integers');
+      if(item.type==='scroll'&&(!Number.isInteger(item.height)||item.height<1||!Number.isInteger(item.width)||item.width<2))throw new RangeError('scroll regions need width >= 2 and height >= 1');
       if(item.width!==undefined && (!Number.isInteger(item.width)||item.width<1))throw new RangeError('invalid item width');
     }
     this.items=items.map(item=>({...item}));
@@ -143,14 +144,15 @@ export class FrameMono {
       const signature=options=>JSON.stringify((options??[]).map(o=>[o.text,!!o.disabled]));
       if(!current||current.disabled||current.type!=='menu'||signature(current.options)!==signature(this.menuInfo.options))this.closeMenu();
     }
-    for(const [id,entry] of this.nodes)if(!ids.has(id)){entry.el.remove();this.nodes.delete(id);}
+    for(const [id,entry] of this.nodes)if(!ids.has(id)){entry.view?.dispose();entry.el.remove();this.nodes.delete(id);}
     for(const item of this.items)this.reconcile(item);
     this.paint();return this;
   }
   reconcile(item){
+    if(item.type==='scroll'){this.reconcileScroll(item);return;}
     const tag={button:'button',menu:'button',input:'input',link:'a',image:'img'}[item.type]||'span';
     let entry=this.nodes.get(item.id);
-    if(entry && entry.el.tagName.toLowerCase()!==tag){entry.el.remove();this.nodes.delete(item.id);entry=null;}
+    if(entry && entry.el.tagName.toLowerCase()!==tag){entry.view?.dispose();entry.el.remove();this.nodes.delete(item.id);entry=null;}
     if(!entry){
       const el=document.createElement(tag);el.className='fm-node';el.dataset.fmId=item.id;
       entry={el,item};this.nodes.set(item.id,entry);this.layer.append(el);
@@ -192,14 +194,53 @@ export class FrameMono {
       if(item.type==='menu'){el.setAttribute('aria-haspopup','menu');el.setAttribute('aria-expanded',String(this.menuId===item.id));}
     }
   }
+  /** A native vertical viewport containing an independent selectable cell surface. */
+  reconcileScroll(item){
+    let entry=this.nodes.get(item.id);
+    if(entry&&!entry.view){entry.el.remove();this.nodes.delete(item.id);entry=null;}
+    const children=item.items??[];
+    const rows=Math.max(item.height,item.contentRows??0,...children.map(i=>i.y+(i.height??1)+(i.type==='menu'?(i.options?.length??0):0)));
+    const columns=item.width-1; // Reserve one cell for the native scrollbar.
+    if(!entry){
+      const el=document.createElement('div');el.className='fm-scroll';el.dataset.fmId=item.id;el.tabIndex=0;el.setAttribute('role','region');
+      const view=new FrameMono({columns,rows,cellWidth:this.cellWidth,cellHeight:this.cellHeight,fontSize:this.fontSize,fontFamily:this.fontFamily,palette:this.palette,label:item.label??item.id}).mount(el);
+      view.scrollHost=el;entry={el,view,item};this.nodes.set(item.id,entry);this.layer.append(el);
+      el.addEventListener('wheel',e=>{
+        if(e.ctrlKey||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;
+        if(el.scrollHeight<=el.clientHeight)return;
+        e.preventDefault();e.stopPropagation();
+        const delta=e.deltaMode===1?e.deltaY*this.cellHeight:e.deltaMode===2?e.deltaY*el.clientHeight:e.deltaY;
+        el.scrollTop+=Math.sign(delta)*Math.max(1,Math.round(Math.abs(delta)/this.cellHeight))*this.cellHeight;
+      },{passive:false});
+      el.addEventListener('scroll',()=>{view.hovered=null;view.menuHover=null;view.paint();});
+      el.addEventListener('scrollend',()=>{el.scrollTop=Math.round(el.scrollTop/this.cellHeight)*this.cellHeight;});
+    }
+    entry.item=item;const {el,view}=entry;
+    Object.assign(el.style,{left:item.x*this.cellWidth+'px',top:item.y*this.cellHeight+'px',width:item.width*this.cellWidth+'px',height:item.height*this.cellHeight+'px'});
+    el.setAttribute('aria-label',item.label??item.id);
+    if(view.columns!==columns||view.rows!==rows){view.grid=new Grid(columns,rows);view.columns=columns;view.rows=rows;view.resize();}
+    view.render(children);
+    const index=this.items.indexOf(item),next=this.layer.children[index];if(next!==el)this.layer.insertBefore(el,next??null);
+  }
+  getNode(id){
+    if(this.nodes.has(id))return this.nodes.get(id);
+    for(const entry of this.nodes.values()){const found=entry.view?.getNode(id);if(found)return found;}
+  }
+  scrollTo(id,row=0){const entry=this.getNode(id);if(!entry?.view)throw new Error('unknown scroll region');entry.el.scrollTop=Math.max(0,row)*this.cellHeight;return this;}
+  closeMenus(){this.closeMenu();for(const entry of this.nodes.values())entry.view?.closeMenus();}
   openMenu(item,trigger){
     this.closeMenu();this.menuId=item.id;this.menuTrigger=trigger;
     const menu=document.createElement('div');menu.className='fm-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label',item.label??item.text);
     const options=item.options??[];
     const x=item.x,y=item.y+1;
     const width=Math.max(2,Math.min(this.columns-x,Math.max(2,...options.map(o=>textWidth(buttonText(o.text,false,true))+2))));
-    const visibleRows=Math.max(0,this.rows-y);
-    Object.assign(menu.style,{left:x*this.cellWidth+'px',top:y*this.cellHeight+'px',width:width*this.cellWidth+'px',maxHeight:(this.rows-y)*this.cellHeight+'px',overflowY:'auto'});
+    if(this.scrollHost){
+      const host=this.scrollHost,needed=Math.min(options.length,Math.max(1,Math.floor(host.clientHeight/this.cellHeight)-1));
+      if((y+needed)*this.cellHeight>host.scrollTop+host.clientHeight)host.scrollTop=(y+needed)*this.cellHeight-host.clientHeight;
+    }
+    const bottom=this.scrollHost?Math.floor((this.scrollHost.scrollTop+this.scrollHost.clientHeight)/this.cellHeight):this.rows;
+    const visibleRows=Math.max(0,Math.min(this.rows,bottom)-y);
+    Object.assign(menu.style,{left:x*this.cellWidth+'px',top:y*this.cellHeight+'px',width:width*this.cellWidth+'px',maxHeight:visibleRows*this.cellHeight+'px',overflowY:'auto'});
     options.forEach((option,index)=>{const b=document.createElement('button');b.type='button';b.textContent=option.text;b.setAttribute('role','menuitem');b.disabled=!!option.disabled;
       b.addEventListener('keydown',e=>{if(!b.disabled&&['Enter',' '].includes(e.key)){this.pressed={menuIndex:index};this.paint();}});
       b.addEventListener('focus',()=>{if(this.menuInfo){this.menuInfo.offset=Math.max(0,Math.min(index,this.menuInfo.offset??0));if(index>=this.menuInfo.offset+visibleRows)this.menuInfo.offset=index-visibleRows+1;this.paint();}});
@@ -223,7 +264,7 @@ export class FrameMono {
       if(cell&&!cell.continuation)cell.embolden=true;
     }
   }
-  focus(id){this.nodes.get(id)?.el.focus();}
+  focus(id){this.getNode(id)?.el.focus();}
   paint(){
     if(!this.context || this.disposed)return;
     const c=this.context,{cellWidth:cw,cellHeight:ch,palette:p}=this;
@@ -231,6 +272,7 @@ export class FrameMono {
     c.fillStyle=p.background;c.fillRect(0,0,this.columns*cw,this.rows*ch);
     c.font=`${this.fontSize}px ${this.fontFamily}`;this.selection.style.letterSpacing=(cw-c.measureText(' ').width)+'px';c.textBaseline='middle';this.grid.clear();
     for(const item of this.items){
+      if(item.type==='scroll')continue;
       const width=item.width??Math.max(1,textWidth(['button','link','menu'].includes(item.type)?this.displayText(item):item.text??''));
       const active=item.id===this.hovered||item.type==='menu'&&item.id===this.menuId;
       const color=item.disabled?p.foreground:active&&['button','link','menu','input'].includes(item.type)?(item.intent==='danger'?p.negative:p.positive):item.color??p.foreground;
@@ -283,8 +325,21 @@ export class FrameMono {
     this.syncSelection();
   }
   /** Draw the current text layer into a parent canvas. DOM controls remain on element. */
-  drawTo(context,x=0,y=0,width=this.columns*this.cellWidth,height=this.rows*this.cellHeight){context.drawImage(this.canvas,x,y,width,height);}
-  snapshot(){return this.grid.toString();}
-  dispose(){this.closeMenu();window.removeEventListener('pointerup',this.releaseHold);window.removeEventListener('pointercancel',this.releaseHold);window.removeEventListener('blur',this.releaseHold);window.removeEventListener('keyup',this.releaseKey);window.removeEventListener('resize',this.onWindowResize);document.removeEventListener('pointerdown',this.onOutside);this.element.removeEventListener('keydown',this.onKey);this.element.remove();this.nodes.clear();this.disposed=true;}
+  drawTo(context,x=0,y=0,width=this.columns*this.cellWidth,height=this.rows*this.cellHeight){
+    context.drawImage(this.canvas,x,y,width,height);
+    const sx=width/(this.columns*this.cellWidth),sy=height/(this.rows*this.cellHeight);
+    for(const {item,el,view} of this.nodes.values())if(view){
+      context.save();context.beginPath();context.rect(x+item.x*this.cellWidth*sx,y+item.y*this.cellHeight*sy,item.width*this.cellWidth*sx,item.height*this.cellHeight*sy);context.clip();
+      view.drawTo(context,x+item.x*this.cellWidth*sx,y+(item.y*this.cellHeight-el.scrollTop)*sy,view.columns*this.cellWidth*sx,view.rows*this.cellHeight*sy);context.restore();
+    }
+  }
+  snapshot(){
+    const grid=new Grid(this.columns,this.rows);grid.cells=this.grid.cells.map(row=>row.map(cell=>cell?{...cell}:null));
+    for(const {item,el,view} of this.nodes.values())if(view){
+      const lines=view.snapshot().split('\n'),top=Math.floor(el.scrollTop/this.cellHeight);
+      for(let row=0;row<item.height;row++)grid.write(item.x,item.y+row,fitText((lines[top+row]??'').padEnd(view.columns,' '),view.columns));
+    }
+    return grid.toString();
+  }
+  dispose(){for(const entry of this.nodes.values())entry.view?.dispose();this.closeMenu();window.removeEventListener('pointerup',this.releaseHold);window.removeEventListener('pointercancel',this.releaseHold);window.removeEventListener('blur',this.releaseHold);window.removeEventListener('keyup',this.releaseKey);window.removeEventListener('resize',this.onWindowResize);document.removeEventListener('pointerdown',this.onOutside);this.element.removeEventListener('keydown',this.onKey);this.element.remove();this.nodes.clear();this.disposed=true;}
 }
-

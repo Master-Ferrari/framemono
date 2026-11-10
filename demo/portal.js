@@ -6,7 +6,7 @@ let machines=[{name:'minebot',ram:'2,1/3,0',disk:'8,8/57,1',on:true},{name:'svet
 let frame;
 const text=(id,x,y,value,width)=>({id,type:'text',x,y,text:value,width});
 const action=(id,x,y,value,onActivate,intent='positive')=>({id,type:'button',x,y,text:value,onActivate,intent});
-const go=next=>{previous=screen;screen=next;notice='';draw();};
+const go=next=>{previous=screen;screen=next;notice='';frame.closeMenus();draw();frame.scrollTo('body',0);};
 const input=(id,x,y,width,value,onInput,onSubmit,extra={})=>({id,type:'input',x,y,width,value,onInput,onSubmit,...extra});
 function create(){
   frame?.dispose();frame=new FrameMono({columns:cols,rows,cellWidth:8,cellHeight:16,fontSize:13,label:'демо портала доступа'}).mount(host);
@@ -80,7 +80,8 @@ function draw(){
     const message=list.find(i=>i.id==='install-status');if(message)message.y=9;
     const next=list.find(i=>i.id==='next');if(next)next.y=11;
   }
-  frame.render(list);
+  const fixed=new Set(['identity','admin','logout','head-rule','foot-rule','domain','metrics']);
+  frame.render([...list.filter(i=>fixed.has(i.id)),{id:'body',type:'scroll',x:0,y:4,width:cols,height:rows-7,label:'содержимое страницы',items:list.filter(i=>!fixed.has(i.id)).map(i=>({...i,y:i.y-4}))}]);
   document.querySelector('#grid')?.remove();
   if(grid){const el=document.createElement('div');el.id='grid';frame.element.append(el);}
 }

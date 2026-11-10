@@ -174,6 +174,32 @@ run('dropdown label keeps its cell position when opening and closing',()=>{
  frame.closeMenu();assert(frame.grid.cells[2].map(c=>c?.glyph??' ').join('')===before,'closing moved label');
 });
 
+run('scroll region clips content and keeps surrounding rows fixed',()=>{
+ const children=Array.from({length:30},(_,i)=>({id:'row-'+i,type:'text',x:1,y:i,text:'row '+i}));
+ frame.render([{id:'header',type:'text',x:0,y:0,text:'header'},{id:'body',type:'scroll',x:0,y:2,width:40,height:6,items:children},{id:'footer',type:'text',x:0,y:10,text:'footer'}]);
+ const area=frame.getNode('body');assert(area.el.clientHeight===96&&area.el.scrollHeight===480,'wrong region geometry');
+ assert(frame.snapshot().split('\n')[2].includes('row 0'),'initial content missing');
+ frame.scrollTo('body',12);
+ assert(frame.snapshot().split('\n')[2].includes('row 12'),'scroll snapshot wrong');
+ assert(frame.snapshot().split('\n')[0].includes('header')&&frame.snapshot().split('\n')[10].includes('footer'),'fixed rows moved');
+ assert(area.view.selection.textContent.includes('row 29'),'offscreen text not selectable');
+ area.el.dispatchEvent(new WheelEvent('wheel',{deltaY:32,bubbles:true,cancelable:true}));
+ assert(area.el.scrollTop===224,'wheel did not scroll by rows');
+});
+run('scroll region survives updates, focuses offscreen input and clips dropdown',()=>{
+ const children=[{id:'edit',type:'input',x:1,y:25,width:12,value:'draft'},{id:'menu',type:'menu',x:1,y:20,text:'SSH',options:[{text:'one'},{text:'two'}]}];
+ const scene=[{id:'body',type:'scroll',x:0,y:2,width:40,height:6,items:children}];frame.render(scene);
+ const area=frame.getNode('body'),view=area.view;frame.scrollTo('body',10);frame.render(scene);
+ assert(frame.getNode('body').view===view&&area.el.scrollTop===160,'refresh reset scroll');
+ frame.focus('edit');const field=frame.getNode('edit').el;field.value='typed';field.setSelectionRange(1,3);frame.render(scene);
+ assert(field===frame.getNode('edit').el&&field.value==='typed'&&field.selectionStart===1,'input was replaced');
+ assert(area.el.scrollTop>=20*16,'keyboard focus did not reveal input');
+ frame.focus('menu');frame.getNode('menu').el.click();
+ assert(view.menuInfo.y+view.menuInfo.visibleRows<=(area.el.scrollTop+area.el.clientHeight)/16,'menu escaped viewport');
+ const canvas=document.createElement('canvas');canvas.width=320;canvas.height=192;frame.drawTo(canvas.getContext('2d'));
+ assert(canvas.getContext('2d').getImageData(0,0,1,1).data[3]===255,'composite export failed');
+ frame.closeMenus();assert(!view.menu,'nested menu remained open');
+});
 run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});
 output.textContent=results.join('\n');document.title=results.some(r=>r.startsWith('FAIL'))?'FAIL — framemono':'PASS — framemono';
 </script></html>
