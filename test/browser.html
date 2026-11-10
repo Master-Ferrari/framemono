@@ -32,6 +32,14 @@ run('duplicate ids rejected before mutating scene',()=>{
 run('DOM content is literal, never interpreted as HTML',()=>{
  frame.render([{id:'t',type:'text',x:0,y:0,text:'<img src=x onerror=alert(1)>'}]);assert(frame.layer.querySelector('img')===null,'HTML injection');
 });
+run('open menu uses latest actions after refresh',()=>{
+ let result=0;const scene=callback=>[{id:'m',type:'menu',x:1,y:1,text:'[SSH]',options:[{text:'one',onActivate:callback}]}];
+ frame.render(scene(()=>result=1));frame.nodes.get('m').el.click();frame.render(scene(()=>result=2));frame.menu.querySelector('button').click();assert(result===2,'stale menu action');
+});
+run('removed menu permissions close stale menu',()=>{
+ frame.render([{id:'m',type:'menu',x:1,y:1,text:'[SSH]',options:[{text:'one'},{text:'two'}]}]);frame.nodes.get('m').el.click();
+ frame.render([{id:'m',type:'menu',x:1,y:1,text:'[SSH]',options:[{text:'one'}]}]);assert(!frame.menu,'removed action remains open');
+});
 run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});
 output.textContent=results.join('\n');document.title=results.some(r=>r.startsWith('FAIL'))?'FAIL — framemono':'PASS — framemono';
 </script></html>

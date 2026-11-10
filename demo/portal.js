@@ -75,6 +75,11 @@ function draw(){
   }else{
     list.push(text('logout-label',3,7,'сеанс завершён'),action('login',3,9,'[войти]',()=>go('home')));
   }
+    if(screen==='install'&&status!=='ожидаем установку…'){
+    for(let i=list.length-1;i>=0;i--)if(['download','instruction','simulate'].includes(list[i].id))list.splice(i,1);
+    const message=list.find(i=>i.id==='install-status');if(message)message.y=9;
+    const next=list.find(i=>i.id==='next');if(next)next.y=11;
+  }
   frame.render(list);
   document.querySelector('#grid')?.remove();
   if(grid){const el=document.createElement('div');el.id='grid';frame.element.append(el);}

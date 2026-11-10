@@ -63,7 +63,11 @@ export class FrameMono {
       if(item.width!==undefined && (!Number.isInteger(item.width)||item.width<1))throw new RangeError('invalid item width');
     }
     this.items=items.map(item=>({...item}));
-    if(this.menu && !ids.has(this.menuId))this.closeMenu();
+    if(this.menu){
+      const current=this.items.find(i=>i.id===this.menuId);
+      const signature=options=>JSON.stringify((options??[]).map(o=>[o.text,!!o.disabled]));
+      if(!current||current.disabled||current.type!=='menu'||signature(current.options)!==signature(this.menuInfo.options))this.closeMenu();
+    }
     for(const [id,entry] of this.nodes)if(!ids.has(id)){entry.el.remove();this.nodes.delete(id);}
     for(const item of this.items)this.reconcile(item);
     this.paint();return this;
@@ -95,6 +99,8 @@ export class FrameMono {
     const index=this.items.indexOf(item),next=this.layer.children[index];
     if(next!==el)this.layer.insertBefore(el,next??null);
     el.setAttribute('aria-label',item.label??item.text??item.id);
+    if(item.type==='line')el.setAttribute('aria-hidden','true');else el.removeAttribute('aria-hidden');
+    el.inert=item.x+width<=0||item.y+height<=0||item.x>=this.columns||item.y>=this.rows;
     if(tag==='input'){
       el.type=item.inputType??'text'; el.autocomplete=item.autocomplete??'off';
       if(document.activeElement!==el)el.value=item.value??'';
@@ -116,8 +122,8 @@ export class FrameMono {
     const x=Math.max(0,Math.min(item.x,this.columns-width));
     const y=item.y+options.length+1<=this.rows?item.y+1:Math.max(0,item.y-options.length);
     Object.assign(menu.style,{left:x*this.cellWidth+'px',top:y*this.cellHeight+'px',width:width*this.cellWidth+'px',maxHeight:(this.rows-y)*this.cellHeight+'px',overflowY:'auto'});
-    options.forEach(option=>{const b=document.createElement('button');b.type='button';b.textContent=option.text;b.setAttribute('role','menuitem');b.disabled=!!option.disabled;
-      b.onclick=()=>{this.closeMenu(true);option.onActivate?.();};menu.append(b);});
+    options.forEach((option,index)=>{const b=document.createElement('button');b.type='button';b.textContent=option.text;b.setAttribute('role','menuitem');b.disabled=!!option.disabled;
+      b.onclick=()=>{const current=this.nodes.get(item.id)?.item.options?.[index];this.closeMenu(true);if(current&&!current.disabled)current.onActivate?.();};menu.append(b);});
     menu.addEventListener('keydown',e=>{
       if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;e.preventDefault();
       const buttons=[...menu.querySelectorAll('button:not(:disabled)')];if(!buttons.length)return;
