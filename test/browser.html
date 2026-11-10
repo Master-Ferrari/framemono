@@ -99,6 +99,19 @@ run('disabled buttons never enter held state',()=>{
  assert(!frame.snapshot().includes('>disabled<'),'disabled control held');
 });
 
+
+run('action hit area excludes reserved whitespace and tracks updated label',()=>{
+ frame.render([{id:'m',type:'menu',x:6,y:2,text:'[SSH]',width:12,options:[{text:'one'},{text:'long-name'}]}]);
+ assert(frame.hitAt(10,2)?.id==='m'&&!frame.hitAt(11,2),'right padding is clickable');
+ assert(frame.nodes.get('m').el.getBoundingClientRect().width===40,'native control includes padding');
+ frame.nodes.get('m').el.click();
+ assert(frame.hitAt(10,3)?.menuIndex===0&&!frame.hitAt(11,3),'menu padding is clickable');
+ assert(!frame.hitAt(4,3),'branch is clickable');
+ frame.closeMenu();
+ frame.render([{id:'m',type:'menu',x:6,y:2,text:'[скопировано]',width:12,options:[]}]);
+ assert(frame.hitAt(17,2)?.id==='m'&&!frame.hitAt(18,2),'updated label hit area is incorrect');
+});
+
 run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});
 output.textContent=results.join('\n');document.title=results.some(r=>r.startsWith('FAIL'))?'FAIL — framemono':'PASS — framemono';
 </script></html>

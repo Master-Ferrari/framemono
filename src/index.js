@@ -80,9 +80,20 @@ export class FrameMono {
     this.element.addEventListener('keydown',this.onKey);
     this.fontReady=Promise.resolve().then(()=>document.fonts?.load(`${this.fontSize}px "PT Mono"`)).then(()=>{if(!this.disposed)this.paint();});
   }
+  actionWidth(item){
+    const text=fitText(item.text??'',item.width??Math.max(1,textWidth(item.text??'')),item.ellipsis??true);
+    return textWidth(text.trimEnd());
+  }
   hitAt(x,y){
-    if(this.menuInfo){const m=this.menuInfo;if(x>=m.x&&x<m.x+m.width&&y>=m.y&&y<m.y+Math.min(m.visibleRows,m.options.length))return {menuIndex:y-m.y+(m.offset??0)};}
-    return [...this.items].reverse().find(i=>['button','link','menu','input'].includes(i.type)&&!i.disabled&&x>=i.x&&x<i.x+(i.width??textWidth(i.text??''))&&y>=i.y&&y<i.y+(i.height??1));
+    if(this.menuInfo){
+      const m=this.menuInfo;
+      if(x>=m.x&&x<m.x+m.width&&y>=m.y&&y<m.y+Math.min(m.visibleRows,m.options.length)){
+        const index=y-m.y+(m.offset??0),option=m.options[index];
+        const width=textWidth(fitText(buttonText(option.text,false,true),m.width-2).trimEnd());
+        return !option.disabled&&x>=m.x+2&&x<m.x+2+width?{menuIndex:index}:null;
+      }
+    }
+    return [...this.items].reverse().find(i=>['button','link','menu','input'].includes(i.type)&&!i.disabled&&x>=i.x&&x<i.x+(i.type==='input'?i.width:this.actionWidth(i))&&y>=i.y&&y<i.y+(i.height??1));
   }
   syncSelection(){
     const text=this.grid.cells.map(row=>row.map(c=>c?.continuation?'':c?.glyph??' ').join('')).join('\n');
@@ -146,7 +157,7 @@ export class FrameMono {
         if(e.key==='ArrowDown'&&entry.item.type==='menu'){e.preventDefault();this.openMenu(entry.item,el);}});
     }
     entry.item=item;const el=entry.el;
-    const width=item.width??Math.max(1,textWidth(item.text??'')),height=item.height??1;
+    const width=['button','link','menu'].includes(item.type)?this.actionWidth(item):item.width??Math.max(1,textWidth(item.text??'')),height=item.height??1;
     Object.assign(el.style,{left:item.x*this.cellWidth+'px',top:item.y*this.cellHeight+'px',width:width*this.cellWidth+'px',height:height*this.cellHeight+'px'});
     // DOM order is scene order, hence predictable Tab / screen-reader traversal.
     const index=this.items.indexOf(item),next=this.layer.children[index];
@@ -213,7 +224,6 @@ export class FrameMono {
       const lines=item.wrap?wrapText(text,width).slice(0,item.height??1):[fitText(text,width,item.ellipsis??true)];
       lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1}));
       if(item.type==='input'){c.fillStyle=p.line;c.fillRect(item.x*cw,(item.y+1)*ch-1,width*cw,1);}
-      if(item.id===this.focused&&item.type!=='input'){c.strokeStyle=color;c.setLineDash([2,3]);c.strokeRect(item.x*cw+.5,(item.y+1)*ch-2,width*cw-1,1);c.setLineDash([]);}
     }
     if(this.menuInfo){
       const {x,y,width,options,visibleRows,offset=0}=this.menuInfo;
