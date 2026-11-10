@@ -248,7 +248,7 @@ export class FrameMono {
     c.font=`${this.fontSize}px ${this.fontFamily}`;this.selection.style.letterSpacing=(cw-c.measureText(' ').width)+'px';c.textBaseline='middle';this.grid.clear();
     for(const item of this.items){
       const width=item.width??Math.max(1,textWidth(item.text??''));
-      const active=item.id===this.focused||item.id===this.hovered;
+      const active=item.id===this.hovered||item.type==='menu'&&item.id===this.menuId;
       const color=item.disabled?p.foreground:active&&['button','link','menu','input'].includes(item.type)?(item.intent==='danger'?p.negative:p.positive):item.color??p.foreground;
       if(item.type==='line'){this.grid.write(item.x,item.y,'─'.repeat(Math.min(width,this.columns)),{color:p.line});continue;}
       if(item.type==='image')continue;
@@ -267,7 +267,7 @@ export class FrameMono {
       const {x,y,width,options,visibleRows,offset=0}=this.menuInfo;
       this.grid.write(x,y-1,'┌ ',{color:p.foreground});
       options.slice(offset,offset+visibleRows).forEach((option,row)=>{
-        const i=row+offset,active=this.menuHover===i||document.activeElement===this.menu.children[i];
+        const i=row+offset,active=this.menuHover===i;
         const held=!option.disabled&&this.pressed?.menuIndex===i;
         const color=option.disabled?p.foreground:active?(option.intent==='danger'?p.negative:p.positive):p.foreground;
         this.grid.write(x,y+row,' '.repeat(width),{color:p.foreground});

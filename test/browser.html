@@ -143,6 +143,24 @@ run('selection across fallback spans survives rerender',()=>{
  assert(selection.toString()==='【SSH】','selection lost across fallback spans');selection.removeAllRanges();
 });
 
+
+run('dropdown options color only on hover while open trigger stays colored',()=>{
+ frame.render([{id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'one'},{text:'two'}]}]);
+ frame.nodes.get('m').el.click();
+ assert(document.activeElement===frame.menu.children[0],'keyboard focus lost');
+ assert(frame.grid.cells[3][6].color===frame.palette.foreground,'focused option is colored');
+ assert(frame.grid.cells[2][6].color===frame.palette.positive,'open trigger is not colored');
+ const box=frame.element.getBoundingClientRect();
+ frame.selection.dispatchEvent(new PointerEvent('pointermove',{clientX:box.left+6*8+2,clientY:box.top+4*16+2}));
+ assert(frame.grid.cells[4][6].color===frame.palette.positive,'hover does not color option');
+ assert(frame.grid.cells[3][6].color===frame.palette.foreground,'first option stays colored');
+ assert(frame.grid.cells[2][6].color===frame.palette.positive,'trigger loses open color');
+ frame.selection.dispatchEvent(new PointerEvent('pointerleave'));
+ assert(frame.grid.cells[4][6].color===frame.palette.foreground,'hover color persists after leaving');
+ frame.closeMenu(true);
+ assert(frame.grid.cells[2][6].color===frame.palette.foreground,'focus colors closed trigger');
+});
+
 run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});
 output.textContent=results.join('\n');document.title=results.some(r=>r.startsWith('FAIL'))?'FAIL — framemono':'PASS — framemono';
 </script></html>
