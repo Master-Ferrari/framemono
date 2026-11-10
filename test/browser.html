@@ -40,6 +40,29 @@ run('removed menu permissions close stale menu',()=>{
  frame.render([{id:'m',type:'menu',x:1,y:1,text:'[SSH]',options:[{text:'one'},{text:'two'}]}]);frame.nodes.get('m').el.click();
  frame.render([{id:'m',type:'menu',x:1,y:1,text:'[SSH]',options:[{text:'one'}]}]);assert(!frame.menu,'removed action remains open');
 });
+
+run('selection buffer uses literal spaces and full-width rows',()=>{
+ frame.render([{id:'a',type:'text',x:3,y:1,text:'озу'},{id:'b',type:'button',x:12,y:1,text:'[SSH]'}]);
+ const lines=frame.selectionText.data.split('\n');
+ assert(lines.length===12&&lines.every(line=>line.length===40),'not a rectangular text field');
+ assert(lines[1]==='   озу      [SSH]'+' '.repeat(23),'spacing lost');
+});
+run('selected text includes gaps and survives refresh',()=>{
+ const selection=window.getSelection();
+ selection.setBaseAndExtent(frame.selectionText,41,frame.selectionText,81);
+ const before=selection.toString();
+ frame.render([{id:'a',type:'text',x:3,y:1,text:'озу'},{id:'b',type:'button',x:12,y:1,text:'[SSH]'},{id:'c',type:'text',x:0,y:3,text:'new'}]);
+ assert(selection.toString()===before,'selection reset by refresh');selection.removeAllRanges();
+});
+run('drag-selection over an action never activates it',()=>{
+ let activated=false;
+ frame.render([{id:'b',type:'button',x:1,y:1,text:'[SSH]',onActivate:()=>activated=true}]);
+ const selection=window.getSelection();selection.setBaseAndExtent(frame.selectionText,41,frame.selectionText,47);
+ const box=frame.element.getBoundingClientRect();
+ frame.selection.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:box.left+12,clientY:box.top+24}));
+ assert(!activated,'selection activated action');selection.removeAllRanges();
+});
+
 run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});
 output.textContent=results.join('\n');document.title=results.some(r=>r.startsWith('FAIL'))?'FAIL — framemono':'PASS — framemono';
 </script></html>

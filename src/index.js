@@ -3,9 +3,15 @@ import { Grid, glyphs, widthOf, textWidth, fitText, wrapText } from './grid.js';
 export { Grid, textWidth, fitText, wrapText };
 const defaults = { background:'#0c0c0d', foreground:'#c1c1c3', line:'#29292c', positive:'#8cad8f', negative:'#c68e94' };
 const css = `
+@font-face{font-family:"PT Mono";src:url("${new URL('./fonts/PTMono-Regular.ttf',import.meta.url).href}") format("truetype");font-style:normal;font-weight:400;font-display:swap}
 .fm{position:relative;isolation:isolate;flex:none;color-scheme:dark}
 .fm canvas{position:absolute;inset:0;pointer-events:none}
-.fm-layer{position:absolute;inset:0;overflow:hidden}
+.fm-layer{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.fm-select{position:absolute;inset:0;z-index:3;margin:0;padding:0;border:0;font:inherit;line-height:inherit;white-space:pre;overflow:hidden;color:transparent;user-select:text;cursor:text;font-variant-ligatures:none}
+.fm-select::selection{background:#526c5980;color:transparent}
+.fm-node:focus{z-index:4}
+input.fm-node:focus{pointer-events:auto}
+.fm-menu{pointer-events:none}
 .fm-node{position:absolute;box-sizing:border-box;margin:0;padding:0;border:0;border-radius:0;background:transparent;color:transparent;font:inherit;line-height:inherit;white-space:pre;overflow:hidden;text-decoration:none;outline:0;opacity:0}
 button.fm-node,a.fm-node{cursor:pointer;text-align:left}
 button.fm-node:disabled{cursor:default}
@@ -20,7 +26,7 @@ input.fm-node:focus{opacity:1;color:var(--fm-ink);background:var(--fm-bg);caret-
 /** Fixed-cell canvas surface; all coordinates and widths are integer cells. */
 export class FrameMono {
   constructor({ columns=76, rows=34, cellWidth=8, cellHeight=16, fontSize=13,
-    fontFamily='Consolas, "Liberation Mono", monospace', palette={}, label='text interface' } = {}) {
+    fontFamily='"PT Mono", monospace', palette={}, label='text interface' } = {}) {
     this.grid = new Grid(columns, rows);
     for (const value of [cellWidth,cellHeight,fontSize]) if (!Number.isFinite(value) || value <= 0) throw new RangeError('invalid font metrics');
     Object.assign(this,{columns,rows,cellWidth,cellHeight,fontSize,fontFamily});
@@ -32,15 +38,42 @@ export class FrameMono {
     this.canvas=document.createElement('canvas'); this.canvas.setAttribute('aria-hidden','true');
     this.layer=document.createElement('div'); this.layer.className='fm-layer';
     const style=document.createElement('style'); style.textContent=css;
-    this.element.append(style,this.canvas,this.layer); this.context=this.canvas.getContext('2d');
+    this.selection=document.createElement('pre');this.selection.className='fm-select';this.selection.setAttribute('aria-hidden','true');
+    this.selectionText=document.createTextNode('');this.selection.append(this.selectionText);
+    this.element.append(style,this.canvas,this.layer,this.selection); this.context=this.canvas.getContext('2d');
+    const cellAt=e=>{const r=this.element.getBoundingClientRect();return {x:Math.floor((e.clientX-r.left)/this.scale/this.cellWidth),y:Math.floor((e.clientY-r.top)/this.scale/this.cellHeight)};};
+    this.selection.addEventListener('pointermove',e=>{
+      const {x,y}=cellAt(e);const hit=this.hitAt(x,y);this.selection.style.cursor=hit?'pointer':'text';
+      this.hovered=hit?.id??null;this.menuHover=hit?.menuIndex??null;this.paint();
+    });
+    this.selection.addEventListener('pointerleave',()=>{this.hovered=null;this.menuHover=null;this.paint();});
+    this.selection.addEventListener('click',e=>{
+      if(!window.getSelection()?.isCollapsed)return;
+      const {x,y}=cellAt(e),hit=this.hitAt(x,y);if(!hit)return;
+      if(hit.menuIndex!==undefined){this.menu?.children[hit.menuIndex]?.click();return;}
+      const el=this.nodes.get(hit.id)?.el;if(!el||el.disabled)return;el.focus();if(el.tagName!=='INPUT')el.click();
+    });
     if(!this.context) throw new Error('Canvas 2D is unavailable');
     this.resize();
     this.onWindowResize=()=>this.resize(); window.addEventListener('resize',this.onWindowResize);
-    this.onOutside=e=>{ if(this.menu && !this.menu.contains(e.target) && e.target!==this.menuTrigger) this.closeMenu(); };
+    this.onOutside=e=>{ if(this.menu && !this.element.contains(e.target)) this.closeMenu(); };
     document.addEventListener('pointerdown',this.onOutside);
     this.onKey=e=>{if(e.key==='Escape' && this.menu){e.preventDefault();this.closeMenu(true);}};
     this.element.addEventListener('keydown',this.onKey);
-    this.fontReady=document.fonts?.ready.then(()=>{if(!this.disposed)this.paint();});
+    this.fontReady=Promise.resolve().then(()=>document.fonts?.load(`${this.fontSize}px "PT Mono"`)).then(()=>{if(!this.disposed)this.paint();});
+  }
+  hitAt(x,y){
+    if(this.menuInfo){const m=this.menuInfo;if(x>=m.x&&x<m.x+m.width&&y>=m.y&&y<m.y+m.options.length)return {menuIndex:y-m.y};}
+    return [...this.items].reverse().find(i=>['button','link','menu','input'].includes(i.type)&&!i.disabled&&x>=i.x&&x<i.x+(i.width??textWidth(i.text??''))&&y>=i.y&&y<i.y+(i.height??1));
+  }
+  syncSelection(){
+    const text=this.grid.cells.map(row=>row.map(c=>c?.continuation?'':c?.glyph??' ').join('')).join('\n');
+    if(this.selectionText.data===text)return;
+    const selection=window.getSelection();
+    const inside=selection?.anchorNode===this.selectionText&&selection?.focusNode===this.selectionText;
+    const anchor=selection?.anchorOffset,focus=selection?.focusOffset;
+    this.selectionText.data=text;
+    if(inside)selection.setBaseAndExtent(this.selectionText,Math.min(anchor,text.length),this.selectionText,Math.min(focus,text.length));
   }
   getElement(){return this.element;}
   mount(parent){parent.append(this.element);return this;}
@@ -143,15 +176,15 @@ export class FrameMono {
     const c=this.context,{cellWidth:cw,cellHeight:ch,palette:p}=this;
     c.setTransform(this.dpr??1,0,0,this.dpr??1,0,0);
     c.fillStyle=p.background;c.fillRect(0,0,this.columns*cw,this.rows*ch);
-    c.font=`${this.fontSize}px ${this.fontFamily}`;c.textBaseline='middle';this.grid.clear();
+    c.font=`${this.fontSize}px ${this.fontFamily}`;this.selection.style.letterSpacing=(cw-c.measureText(' ').width)+'px';c.textBaseline='middle';this.grid.clear();
     for(const item of this.items){
       const width=item.width??Math.max(1,textWidth(item.text??''));
       const active=item.id===this.focused||item.id===this.hovered;
       const color=item.disabled?p.foreground:active&&['button','link','menu','input'].includes(item.type)?(item.intent==='danger'?p.negative:p.positive):item.color??p.foreground;
-      if(item.type==='line'){c.fillStyle=p.line;c.fillRect(item.x*cw,(item.y+.5)*ch,Math.min(width,this.columns-item.x)*cw,1);continue;}
+      if(item.type==='line'){this.grid.write(item.x,item.y,'─'.repeat(Math.min(width,this.columns)),{color:p.line});continue;}
       if(item.type==='image')continue;
       if(item.type==='input'&&document.activeElement===this.nodes.get(item.id)?.el)continue;
-      const value=item.type==='input'?(item.value||item.placeholder||''):item.text??'';
+      const value=item.type==='input'?(this.nodes.get(item.id)?.el.value||item.placeholder||''):item.text??'';
       const text=item.inputType==='password'?'•'.repeat(glyphs(value).length):value;
       const lines=item.wrap?wrapText(text,width).slice(0,item.height??1):[fitText(text,width,item.ellipsis??true)];
       lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1}));
@@ -167,6 +200,7 @@ export class FrameMono {
       const {x,y,width,options}=this.menuInfo;
       c.fillStyle=p.background;c.fillRect(x*cw,y*ch,width*cw,options.length*ch);
       options.forEach((option,i)=>{
+        this.grid.write(x,y+i,' '.repeat(width));this.grid.write(x+1,y+i,fitText(option.text,width-2));
         const active=this.menuHover===i||document.activeElement===this.menu.children[i];
         c.fillStyle=active?p.positive:p.foreground;
         let offset=x+1;
@@ -174,7 +208,9 @@ export class FrameMono {
       });
       c.fillStyle=p.line;c.fillRect(x*cw,y*ch,width*cw,1);c.fillRect(x*cw,(y+options.length)*ch-1,width*cw,1);
     }
-  }  /** Draw the current text layer into a parent canvas. DOM controls remain on element. */
+    this.syncSelection();
+  }
+  /** Draw the current text layer into a parent canvas. DOM controls remain on element. */
   drawTo(context,x=0,y=0,width=this.columns*this.cellWidth,height=this.rows*this.cellHeight){context.drawImage(this.canvas,x,y,width,height);}
   snapshot(){return this.grid.toString();}
   dispose(){this.closeMenu();window.removeEventListener('resize',this.onWindowResize);document.removeEventListener('pointerdown',this.onOutside);this.element.removeEventListener('keydown',this.onKey);this.element.remove();this.nodes.clear();this.disposed=true;}
