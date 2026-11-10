@@ -69,9 +69,9 @@ run('expanded menu is made of text branches and bracketed items',()=>{
  {id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'minebot'},{text:''}]}]);
  frame.nodes.get('m').el.click();
  const lines=frame.selectionText.data.split('\n');
- assert(lines[2].slice(4,11)==='┌ (SSH)','incorrect expanded trigger');
- assert(lines[3].slice(4,15)==='├ (minebot)','incorrect branch');
- assert(lines[4].slice(4,8)==='╰ ()','empty option lost');
+ assert(lines[2].slice(4,11)==='  (SSH)','incorrect expanded trigger');
+ assert(lines[3].slice(6,17)==='├ (minebot)','incorrect branch');
+ assert(lines[4].slice(6,10)==='╰ ()','empty option lost');
  assert(!frame.snapshot().includes('underlying'),'menu did not overwrite cells');
  frame.closeMenu();
  assert(frame.snapshot().includes('underlying text')&&frame.snapshot().includes('(SSH)'),'closed menu did not restore cells');
@@ -88,9 +88,9 @@ run('keyboard hold and cancellation apply to menu options too',()=>{
  frame.render([{id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'minebot'}]}]);
  frame.nodes.get('m').el.click();const option=frame.menu.children[0];
  option.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}));
- assert(frame.snapshot().includes('╰ (minebot)')&&frame.grid.cells[3][6].embolden,'option hold missing');
+ assert(frame.snapshot().includes('╰ (minebot)')&&frame.grid.cells[3][8].embolden,'option hold missing');
  window.dispatchEvent(new Event('blur'));
- assert(!frame.grid.cells[3][6].embolden&&frame.grid.cells[2][6].embolden,'cancellation removed open-state or retained hold');
+ assert(!frame.grid.cells[3][8].embolden&&frame.grid.cells[2][6].embolden,'cancellation removed open-state or retained hold');
  frame.closeMenu();
 });
 run('disabled buttons never enter held state',()=>{
@@ -105,8 +105,8 @@ run('action hit area excludes reserved whitespace and tracks updated label',()=>
  assert(frame.hitAt(10,2)?.id==='m'&&!frame.hitAt(11,2),'right padding is clickable');
  assert(frame.nodes.get('m').el.getBoundingClientRect().width===40,'native control includes padding');
  frame.nodes.get('m').el.click();
- assert(frame.hitAt(10,3)?.menuIndex===0&&!frame.hitAt(11,3),'menu padding is clickable');
- assert(!frame.hitAt(4,3),'branch is clickable');
+ assert(frame.hitAt(12,3)?.menuIndex===0&&!frame.hitAt(13,3),'menu padding is clickable');
+ assert(!frame.hitAt(6,3),'branch is clickable');
  frame.closeMenu();
  frame.render([{id:'m',type:'menu',x:6,y:2,text:'[скопировано]',width:12,options:[]}]);
  assert(frame.hitAt(17,2)?.id==='m'&&!frame.hitAt(18,2),'updated label hit area is incorrect');
@@ -148,15 +148,15 @@ run('dropdown options color only on hover while open trigger stays colored',()=>
  frame.render([{id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'one'},{text:'two'}]}]);
  frame.nodes.get('m').el.click();
  assert(document.activeElement===frame.menu.children[0],'keyboard focus lost');
- assert(frame.grid.cells[3][6].color===frame.palette.foreground,'focused option is colored');
+ assert(frame.grid.cells[3][8].color===frame.palette.foreground,'focused option is colored');
  assert(frame.grid.cells[2][6].color===frame.palette.positive,'open trigger is not colored');
  const box=frame.element.getBoundingClientRect();
- frame.selection.dispatchEvent(new PointerEvent('pointermove',{clientX:box.left+6*8+2,clientY:box.top+4*16+2}));
- assert(frame.grid.cells[4][6].color===frame.palette.positive,'hover does not color option');
- assert(frame.grid.cells[3][6].color===frame.palette.foreground,'first option stays colored');
+ frame.selection.dispatchEvent(new PointerEvent('pointermove',{clientX:box.left+8*8+2,clientY:box.top+4*16+2}));
+ assert(frame.grid.cells[4][8].color===frame.palette.positive,'hover does not color option');
+ assert(frame.grid.cells[3][8].color===frame.palette.foreground,'first option stays colored');
  assert(frame.grid.cells[2][6].color===frame.palette.positive,'trigger loses open color');
  frame.selection.dispatchEvent(new PointerEvent('pointerleave'));
- assert(frame.grid.cells[4][6].color===frame.palette.foreground,'hover color persists after leaving');
+ assert(frame.grid.cells[4][8].color===frame.palette.foreground,'hover color persists after leaving');
  frame.closeMenu(true);
  assert(frame.grid.cells[2][6].color===frame.palette.foreground,'focus colors closed trigger');
 });

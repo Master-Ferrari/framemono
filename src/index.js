@@ -212,7 +212,7 @@ export class FrameMono {
     this.closeMenu();this.menuId=item.id;this.menuTrigger=trigger;
     const menu=document.createElement('div');menu.className='fm-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label',item.label??item.text);
     const options=item.options??[];
-    const x=item.x-2,y=item.y+1;
+    const x=item.x,y=item.y+1;
     const width=Math.max(2,Math.min(this.columns-x,Math.max(2,...options.map(o=>textWidth(buttonText(o.text,false,true))+2))));
     const visibleRows=Math.max(0,this.rows-y);
     Object.assign(menu.style,{left:x*this.cellWidth+'px',top:y*this.cellHeight+'px',width:width*this.cellWidth+'px',maxHeight:(this.rows-y)*this.cellHeight+'px',overflowY:'auto'});
@@ -265,7 +265,6 @@ export class FrameMono {
     }
     if(this.menuInfo){
       const {x,y,width,options,visibleRows,offset=0}=this.menuInfo;
-      this.grid.write(x,y-1,'┌ ',{color:p.foreground});
       options.slice(offset,offset+visibleRows).forEach((option,row)=>{
         const i=row+offset,active=this.menuHover===i;
         const held=!option.disabled&&this.pressed?.menuIndex===i;
