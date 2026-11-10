@@ -29,3 +29,12 @@ test('invalid dimensions and coordinates fail early',()=>{
   assert.throws(()=>new Grid(2,2).write(.5,0,'x'),TypeError);
   assert.throws(()=>wrapText('x',0),RangeError);
 });
+
+test('all UI bracket variants keep SSH in the same five cells',()=>{
+ for(const [left,right] of ['[]','［］','【】','〖〗','〔〕','⟦⟧','「」','『』','⌈⌉','⌊⌋']){
+  const grid=new Grid(5,1).write(0,0,left+'SSH'+right);
+  assert.equal(textWidth(left+'SSH'+right),5);
+  assert.equal(grid.cells[0][1].glyph,'S');
+  assert.equal(grid.toString(),left+'SSH'+right);
+ }
+});

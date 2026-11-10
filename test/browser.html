@@ -117,7 +117,7 @@ run('custom held label is rendered without changing the default style',()=>{
  frame.render([{id:'b',type:'button',x:2,y:2,width:12,text:'[SSH]',heldText:'【SSH】'}]);
  frame.nodes.get('b').el.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}));
  assert(frame.snapshot().includes('【SSH】'),'custom held label missing');
- assert(frame.actionWidth(frame.items[0])===7,'wide bracket width incorrect');
+ assert(frame.actionWidth(frame.items[0])===5,'bracket changed button width');
  window.dispatchEvent(new KeyboardEvent('keyup',{key:' '}));
  assert(frame.snapshot().includes('[SSH]'),'resting label not restored');
 });

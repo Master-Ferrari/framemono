@@ -1,6 +1,9 @@
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 export const glyphs = text => [...segmenter.segment(String(text))].map(s => s.segment);
+// UI delimiters occupy one cell even when Unicode classifies them as wide.
+const singleCellBrackets = new Set([... '［］【】〖〗〔〕⟦⟧「」『』⌈⌉⌊⌋']);
 export function widthOf(glyph) {
+  if (singleCellBrackets.has(glyph)) return 1;
   const cp = glyph.codePointAt(0);
   if (/^[\p{Mark}\u200d\ufe0f]+$/u.test(glyph)) return 0;
   if (/\p{Extended_Pictographic}/u.test(glyph) || cp >= 0x1100 && (
