@@ -69,7 +69,7 @@ run('expanded menu is made of text branches and bracketed items',()=>{
  {id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'minebot'},{text:''}]}]);
  frame.nodes.get('m').el.click();
  const lines=frame.selectionText.data.split('\n');
- assert(lines[2].slice(4,11)==='╭ ❪SSH❫','incorrect expanded trigger');
+ assert(lines[2].slice(4,11)==='╭ (SSH)','incorrect expanded trigger');
  assert(lines[3].slice(4,15)==='├ (minebot)','incorrect branch');
  assert(lines[4].slice(4,8)==='╰ ()','empty option lost');
  assert(!frame.snapshot().includes('underlying'),'menu did not overwrite cells');
@@ -80,23 +80,23 @@ run('pointer hold changes brackets until release outside the surface',()=>{
  frame.render([{id:'b',type:'button',x:2,y:2,text:'[hold]'}]);
  const box=frame.element.getBoundingClientRect();
  frame.selection.dispatchEvent(new PointerEvent('pointerdown',{button:0,clientX:box.left+20,clientY:box.top+36}));
- assert(frame.snapshot().includes('❪hold❫'),'pointer hold missing');
+ assert(frame.snapshot().includes('(hold)')&&frame.grid.cells[2][2].embolden&&frame.grid.cells[2][7].embolden&&frame.grid.cells[2][3].embolden,'whole-button hold missing');
  window.dispatchEvent(new PointerEvent('pointerup'));
- assert(frame.snapshot().includes('(hold)'),'pointer release missing');
+ assert(frame.snapshot().includes('(hold)')&&!frame.grid.cells[2][2].embolden,'pointer release missing');
 });
 run('keyboard hold and cancellation apply to menu options too',()=>{
  frame.render([{id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'minebot'}]}]);
  frame.nodes.get('m').el.click();const option=frame.menu.children[0];
  option.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}));
- assert(frame.snapshot().includes('╰ ❪minebot❫'),'option hold missing');
+ assert(frame.snapshot().includes('╰ (minebot)')&&frame.grid.cells[3][6].embolden,'option hold missing');
  window.dispatchEvent(new Event('blur'));
- assert(frame.snapshot().includes('╰ (minebot)')&&frame.snapshot().includes('❪SSH❫'),'cancellation removed open-state or retained hold');
+ assert(!frame.grid.cells[3][6].embolden&&frame.grid.cells[2][6].embolden,'cancellation removed open-state or retained hold');
  frame.closeMenu();
 });
 run('disabled buttons never enter held state',()=>{
  frame.render([{id:'b',type:'button',x:2,y:2,text:'[disabled]',disabled:true}]);
  frame.nodes.get('b').el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
- assert(!frame.snapshot().includes('❪disabled❫'),'disabled control held');
+ assert(!frame.grid.cells[2][2].embolden,'disabled control held');
 });
 
 

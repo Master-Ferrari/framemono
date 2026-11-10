@@ -97,9 +97,15 @@ window.demo={get frame(){return frame;},go,draw};
 const heldControls=new Map();
 for(const button of document.querySelectorAll('aside button,#settings button')){
  button.textContent=buttonText(button.textContent);
- const hold=()=>{if(!heldControls.has(button)){heldControls.set(button,button.textContent);button.textContent=buttonText(button.textContent,true);}};
+ const hold=()=>{if(!heldControls.has(button)){heldControls.set(button,button.textContent);button.style.webkitTextStroke='0.6px currentColor';const text=buttonText(button.textContent);
+ if(text.startsWith('(')&&text.endsWith(')')){
+  const left=document.createElement('span'),right=document.createElement('span');
+  left.textContent='(';right.textContent=')';
+  left.style.webkitTextStroke=right.style.webkitTextStroke='0.6px currentColor';
+  button.replaceChildren(left,document.createTextNode(text.slice(1,-1)),right);
+ }else button.textContent=text;}};
  button.addEventListener('pointerdown',e=>{if(e.button===0)hold();});
  button.addEventListener('keydown',e=>{if(['Enter',' '].includes(e.key))hold();});
 }
-const releaseControls=()=>{for(const [button,label] of heldControls)button.textContent=label;heldControls.clear();};
+const releaseControls=()=>{for(const [button,label] of heldControls){button.textContent=label;button.style.webkitTextStroke='';}heldControls.clear();};
 for(const type of ['pointerup','pointercancel','keyup','blur'])window.addEventListener(type,releaseControls);

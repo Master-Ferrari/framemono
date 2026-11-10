@@ -6,7 +6,7 @@ export function buttonText(text, held = false, bracket = false) {
   text=String(text);
   const enclosed=text.startsWith('[')&&text.endsWith(']')||text.startsWith('(')&&text.endsWith(')');
   const label=enclosed?text.slice(1,-1):text;
-  return enclosed||bracket?(held?'❪'+label+'❫':'('+label+')'):text;
+  return enclosed||bracket?'('+label+')':text;
 }
 const defaults = { background:'#0c0c0d', foreground:'#c1c1c3', line:'#29292c', positive:'#8cad8f', negative:'#c68e94' };
 const css = `
@@ -14,7 +14,7 @@ const css = `
 .fm{position:relative;isolation:isolate;flex:none;color-scheme:dark}
 .fm canvas{position:absolute;inset:0;pointer-events:none}
 .fm-layer{position:absolute;inset:0;overflow:hidden;pointer-events:none}
-.fm-select{position:absolute;inset:0;z-index:3;margin:0;padding:0;border:0;font:inherit;line-height:inherit;white-space:pre;overflow:hidden;color:transparent;user-select:text;cursor:text;font-variant-ligatures:none}
+.fm-select{position:absolute;inset:0;z-index:3;margin:0;padding:0;border:0;font:inherit;line-height:inherit;white-space:pre;overflow:hidden;color:transparent;user-select:text;cursor:default;font-variant-ligatures:none}
 .fm-fallback{display:inline-block;text-align:left;letter-spacing:0;vertical-align:top;overflow:visible}
 .fm-fallback>span{display:inline-block;position:relative;left:50%;transform:translateX(-50%);letter-spacing:0}
 .fm-select::selection{background:#526c5980;color:transparent}
@@ -64,7 +64,7 @@ export class FrameMono {
     this.releaseKey=e=>{if(e.key===' '||e.key==='Enter')this.releaseHold();};
     window.addEventListener('keyup',this.releaseKey);
     this.selection.addEventListener('pointermove',e=>{
-      const {x,y}=cellAt(e);const hit=this.hitAt(x,y);this.selection.style.cursor=hit?'pointer':'text';
+      const {x,y}=cellAt(e);const hit=this.hitAt(x,y);this.selection.style.cursor=hit?(hit.type==='input'?'text':'pointer'):'default';
       this.hovered=hit?.id??null;this.menuHover=hit?.menuIndex??null;this.paint();
     });
     this.selection.addEventListener('pointerleave',()=>{this.hovered=null;this.menuHover=null;this.paint();});
@@ -233,6 +233,12 @@ export class FrameMono {
     if(restoreFocus)this.menuTrigger?.focus();
     this.menu=null;this.menuId=null;this.menuTrigger=null;this.menuInfo=null;this.menuHover=null;this.pressed=null;this.paint();
   }
+  emboldenButton(x,y,text){
+    for(let column=x;column<x+textWidth(text);column++){
+      const cell=this.grid.cells[y]?.[column];
+      if(cell&&!cell.continuation)cell.embolden=true;
+    }
+  }
   focus(id){this.nodes.get(id)?.el.focus();}
   paint(){
     if(!this.context || this.disposed)return;
@@ -251,7 +257,10 @@ export class FrameMono {
       const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);
       const text=item.inputType==='password'?'•'.repeat(glyphs(value).length):['button','link','menu'].includes(item.type)?this.displayText(item):value;
       const lines=item.wrap?wrapText(text,width).slice(0,item.height??1):[fitText(text,width,item.ellipsis??true)];
-      lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1}));
+      lines.forEach((line,i)=>{
+        this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1});
+        if(held&&['button','menu','link'].includes(item.type))this.emboldenButton(item.x,item.y+i,line);
+      });
       if(item.type==='input'){c.fillStyle=p.line;c.fillRect(item.x*cw,(item.y+1)*ch-1,width*cw,1);}
     }
     if(this.menuInfo){
@@ -263,7 +272,9 @@ export class FrameMono {
         const color=option.disabled?p.foreground:active?(option.intent==='danger'?p.negative:p.positive):p.foreground;
         this.grid.write(x,y+row,' '.repeat(width),{color:p.foreground});
         this.grid.write(x,y+row,i===options.length-1?'╰ ':'├ ',{color:p.foreground});
-        this.grid.write(x+2,y+row,fitText(buttonText(option.text,held,true),width-2),{color,alpha:option.disabled?0.4:1});
+        const label=fitText(buttonText(option.text,held,true),width-2);
+        this.grid.write(x+2,y+row,label,{color,alpha:option.disabled?0.4:1});
+        if(held)this.emboldenButton(x+2,y+row,label);
       });
     }
     for(let y=0;y<this.rows;y++)for(let x=0;x<this.columns;x++){
@@ -271,9 +282,14 @@ export class FrameMono {
       c.save();c.fillStyle=cell.color??p.foreground;c.globalAlpha=cell.alpha??1;
       if(!hasPtMonoGlyph(cell.glyph)){
         c.textAlign='center';c.fillText(cell.glyph,(x+cell.width/2)*cw,(y+.5)*ch);
+        if(cell.embolden){c.strokeStyle=cell.color??p.foreground;c.lineWidth=0.6;c.lineJoin='round';c.strokeText(cell.glyph,(x+cell.width/2)*cw,(y+.5)*ch);}
       }else{
         c.beginPath();c.rect(x*cw,y*ch,cell.width*cw,ch);c.clip();
         c.fillText(cell.glyph,x*cw,(y+.5)*ch,cell.width*cw);
+        if(cell.embolden){
+          c.strokeStyle=cell.color??p.foreground;c.lineWidth=0.6;c.lineJoin='round';
+          c.strokeText(cell.glyph,x*cw,(y+.5)*ch,cell.width*cw);
+        }
       }
       c.restore();
     }
