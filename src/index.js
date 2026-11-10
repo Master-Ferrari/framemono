@@ -4,9 +4,9 @@ import { Grid, glyphs, widthOf, textWidth, fitText, wrapText } from './grid.js';
 export { Grid, textWidth, fitText, wrapText };
 export function buttonText(text, held = false, bracket = false) {
   text=String(text);
-  const enclosed=text.startsWith('[')&&text.endsWith(']');
+  const enclosed=text.startsWith('[')&&text.endsWith(']')||text.startsWith('(')&&text.endsWith(')');
   const label=enclosed?text.slice(1,-1):text;
-  return enclosed||bracket?(held?'>'+label+'<':'['+label+']'):text;
+  return enclosed||bracket?(held?'❪'+label+'❫':'('+label+')'):text;
 }
 const defaults = { background:'#0c0c0d', foreground:'#c1c1c3', line:'#29292c', positive:'#8cad8f', negative:'#c68e94' };
 const css = `
@@ -256,13 +256,13 @@ export class FrameMono {
     }
     if(this.menuInfo){
       const {x,y,width,options,visibleRows,offset=0}=this.menuInfo;
-      this.grid.write(x,y-1,'┌ ',{color:p.foreground});
+      this.grid.write(x,y-1,'╭ ',{color:p.foreground});
       options.slice(offset,offset+visibleRows).forEach((option,row)=>{
         const i=row+offset,active=this.menuHover===i||document.activeElement===this.menu.children[i];
         const held=!option.disabled&&this.pressed?.menuIndex===i;
         const color=option.disabled?p.foreground:active?(option.intent==='danger'?p.negative:p.positive):p.foreground;
         this.grid.write(x,y+row,' '.repeat(width),{color:p.foreground});
-        this.grid.write(x,y+row,'├ ',{color:p.foreground});
+        this.grid.write(x,y+row,i===options.length-1?'╰ ':'├ ',{color:p.foreground});
         this.grid.write(x+2,y+row,fitText(buttonText(option.text,held,true),width-2),{color,alpha:option.disabled?0.4:1});
       });
     }

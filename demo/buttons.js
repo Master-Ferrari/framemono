@@ -58,7 +58,7 @@ function draw(){
  t('page',42,3,(page+1)+' / '+pages),
  {id:'next-page',type:'button',x:51,y:3,text:'[→]',disabled:page===pages-1,onActivate:()=>{page++;draw();}},
  {id:'choose-page',type:'menu',x:61,y:3,text:'[страницы]',options:Array.from({length:pages},(_,i)=>({text:(i+1)+' · '+(i*perPage+1)+'–'+Math.min((i+1)*perPage,variants.length),onActivate:()=>{page=i;draw();}}))},
- t('hint',2,5,'в покое [SSH] → при удержании выбранные скобки'),
+ t('hint',2,5,'в покое (SSH) → при удержании выбранные скобки'),
  t('head-name',2,7,'вариант'),t('head-view',23,7,'образец'),t('head-hold',41,7,'нажми и держи'),
  t('head-width',62,7,'символов'),t('head-font',73,7,'глифы в PT Mono'),
  {id:'rule',type:'line',x:2,y:8,width:94}

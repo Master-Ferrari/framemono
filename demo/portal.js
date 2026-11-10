@@ -29,7 +29,7 @@ function draw(){
     list.push(text('keys-title',3,7,'ключи доступа'));
     keys.forEach((key,i)=>{
       const y=9+i*2;
-      list.push(text('mark-'+key.id,3,y,'○'),text('name-'+key.id,8,y,key.name,right-28));
+      list.push(text('mark-'+key.id,3,y,'●'),text('name-'+key.id,8,y,key.name,right-28));
       list.push({id:'ssh-'+key.id,type:'menu',x:right-19,y,text:copied===key.id?'[скопировано]':'[SSH]',width:12,
         label:'SSH для '+key.name,options:machines.map(vm=>({text:vm.name,onActivate:async()=>{
           try{await navigator.clipboard.writeText('ssh '+vm.name);copied=key.id;draw();setTimeout(()=>{copied=null;draw();},1000);}
@@ -38,11 +38,11 @@ function draw(){
       list.push(action('remove-'+key.id,right-3,y,'[X]',()=>{selected=key;go('revoke');},'danger'));
     });
     const addY=9+keys.length*2;
-    list.push(text('add-dot',3,addY,'○'),action('add',8,addY,'[добавить ключ]',()=>{name='';go('name');frame.focus('name-input');}));
+    list.push(text('add-dot',3,addY,'●'),action('add',8,addY,'[добавить ключ]',()=>{name='';go('name');frame.focus('name-input');}));
     const vmY=addY+3;list.push(text('vm-title',3,vmY,'виртуалки'));
     machines.forEach((vm,i)=>{
       const y=vmY+2+i*2;
-      list.push(text('vm-dot-'+vm.name,3,y,'○'),text('vm-name-'+vm.name,8,y,vm.name,14),
+      list.push(text('vm-dot-'+vm.name,3,y,'●'),text('vm-name-'+vm.name,8,y,vm.name,14),
         text('vm-stats-'+vm.name,25,y,vm.pending??(vm.on?'озу '+vm.ram+' · пзу '+vm.disk:'выключен'),right-38),
         action('vm-power-'+vm.name,right-11,y,vm.on?'[выключить]':'[запустить]',()=>{
           if(vm.pending)return;vm.pending=vm.on?'выключается…':'запускается…';draw();
@@ -96,6 +96,7 @@ window.demo={get frame(){return frame;},go,draw};
 // Demo-only controls outside the surface follow the same hold notation.
 const heldControls=new Map();
 for(const button of document.querySelectorAll('aside button,#settings button')){
+ button.textContent=buttonText(button.textContent);
  const hold=()=>{if(!heldControls.has(button)){heldControls.set(button,button.textContent);button.textContent=buttonText(button.textContent,true);}};
  button.addEventListener('pointerdown',e=>{if(e.button===0)hold();});
  button.addEventListener('keydown',e=>{if(['Enter',' '].includes(e.key))hold();});
