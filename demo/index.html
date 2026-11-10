@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>framemono · portal study</title>
+<style>
+:root{color-scheme:dark;background:#0c0c0d;color:#c1c1c3;font:13px/1.5 Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-content:center;padding:24px}
+#viewport{overflow:auto;max-width:calc(100vw - 48px)}#surface{width:max-content}
+aside{margin-top:20px;display:flex;gap:20px;align-items:center;justify-content:space-between;color:#77777d;max-width:100%}
+button,input{font:inherit;color:inherit;background:none;border:0}button{cursor:pointer;padding:0}button:hover{color:#8cad8f}
+#settings{margin-top:10px;display:flex;gap:16px;align-items:center}#settings[hidden]{display:none}
+#settings input{width:5ch;border-bottom:1px solid #29292c}button:focus-visible,input:focus-visible{outline:1px dotted #8cad8f}
+#grid{position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(to right,#ffffff0a 1px,transparent 1px),linear-gradient(to bottom,#ffffff0a 1px,transparent 1px);background-size:8px 16px;z-index:4}
+</style>
+<div id="viewport"><div id="surface"></div></div>
+<aside><span>framemono / демо · <span id="size"></span></span><span><button id="toggleGrid">[сетка]</button> <button id="toggleSettings">[размер]</button></span></aside>
+<form id="settings" hidden><label>столбцы <input id="cols" type="number" min="64" max="120" value="80"></label><label>строки <input id="rows" type="number" min="30" max="60" value="34"></label><button>[применить]</button></form>
+<script type="module" src="/demo/portal.js"></script></html>

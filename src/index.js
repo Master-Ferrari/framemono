@@ -5,7 +5,7 @@ const defaults = { background:'#0c0c0d', foreground:'#c1c1c3', line:'#29292c', p
 const css = `
 .fm{position:relative;isolation:isolate;flex:none;color-scheme:dark}
 .fm canvas{position:absolute;inset:0;pointer-events:none}
-.fm-layer{position:absolute;inset:0}
+.fm-layer{position:absolute;inset:0;overflow:hidden}
 .fm-node{position:absolute;box-sizing:border-box;margin:0;padding:0;border:0;border-radius:0;background:transparent;color:transparent;font:inherit;line-height:inherit;white-space:pre;overflow:hidden;text-decoration:none;outline:0;opacity:0}
 button.fm-node,a.fm-node{cursor:pointer;text-align:left}
 button.fm-node:disabled{cursor:default}
@@ -124,12 +124,12 @@ export class FrameMono {
       const i=buttons.indexOf(document.activeElement);
       const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;buttons[next].focus();
     });
-    this.element.append(menu);this.menu=menu;trigger.setAttribute('aria-expanded','true');menu.querySelector('button:not(:disabled)')?.focus();
+    this.element.append(menu);this.menu=menu;this.menuInfo={x,y,width,options};menu.style.background='transparent';menu.style.border='0';for(const b of menu.children){b.style.opacity='0';b.addEventListener('focus',()=>this.paint());b.addEventListener('pointerenter',()=>{this.menuHover=[...menu.children].indexOf(b);this.paint();});b.addEventListener('pointerleave',()=>{this.menuHover=null;this.paint();});}this.paint();trigger.setAttribute('aria-expanded','true');menu.querySelector('button:not(:disabled)')?.focus();
   }
   closeMenu(restoreFocus=false){
     this.menu?.remove();this.menuTrigger?.setAttribute('aria-expanded','false');
     if(restoreFocus)this.menuTrigger?.focus();
-    this.menu=null;this.menuId=null;this.menuTrigger=null;
+    this.menu=null;this.menuId=null;this.menuTrigger=null;this.menuInfo=null;this.menuHover=null;this.paint();
   }
   focus(id){this.nodes.get(id)?.el.focus();}
   paint(){
@@ -148,7 +148,7 @@ export class FrameMono {
       const value=item.type==='input'?(item.value||item.placeholder||''):item.text??'';
       const text=item.inputType==='password'?'•'.repeat(glyphs(value).length):value;
       const lines=item.wrap?wrapText(text,width).slice(0,item.height??1):[fitText(text,width,item.ellipsis??true)];
-      lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled?.4:1}));
+      lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1}));
       if(item.type==='input'){c.fillStyle=p.line;c.fillRect(item.x*cw,(item.y+1)*ch-1,width*cw,1);}
       if(item.id===this.focused&&item.type!=='input'){c.strokeStyle=color;c.setLineDash([2,3]);c.strokeRect(item.x*cw+.5,(item.y+1)*ch-2,width*cw-1,1);c.setLineDash([]);}
     }
@@ -157,9 +157,20 @@ export class FrameMono {
       c.save();c.beginPath();c.rect(x*cw,y*ch,cell.width*cw,ch);c.clip();
       c.fillStyle=cell.color??p.foreground;c.globalAlpha=cell.alpha??1;c.fillText(cell.glyph,x*cw,(y+.5)*ch,cell.width*cw);c.restore();
     }
-  }
-  /** Draw the current text layer into a parent canvas. DOM controls remain on element. */
+    if(this.menuInfo){
+      const {x,y,width,options}=this.menuInfo;
+      c.fillStyle=p.background;c.fillRect(x*cw,y*ch,width*cw,options.length*ch);
+      options.forEach((option,i)=>{
+        const active=this.menuHover===i||document.activeElement===this.menu.children[i];
+        c.fillStyle=active?p.positive:p.foreground;
+        let offset=x+1;
+        for(const g of glyphs(fitText(option.text,width-2))){c.fillText(g,offset*cw,(y+i+.5)*ch,widthOf(g)*cw);offset+=widthOf(g);}
+      });
+      c.fillStyle=p.line;c.fillRect(x*cw,y*ch,width*cw,1);c.fillRect(x*cw,(y+options.length)*ch-1,width*cw,1);
+    }
+  }  /** Draw the current text layer into a parent canvas. DOM controls remain on element. */
   drawTo(context,x=0,y=0,width=this.columns*this.cellWidth,height=this.rows*this.cellHeight){context.drawImage(this.canvas,x,y,width,height);}
   snapshot(){return this.grid.toString();}
   dispose(){this.closeMenu();window.removeEventListener('resize',this.onWindowResize);document.removeEventListener('pointerdown',this.onOutside);this.element.removeEventListener('keydown',this.onKey);this.element.remove();this.nodes.clear();this.disposed=true;}
 }
+

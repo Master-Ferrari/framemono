@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>framemono browser tests</title><style>body{background:#0c0c0d;color:#c1c1c3;font:14px monospace}#results{white-space:pre-wrap}</style><h1>browser tests</h1><pre id="results">running…</pre><div id="fixture"></div><script type="module">
+import {FrameMono} from '/src/index.js';
+const output=document.querySelector('#results'),results=[];
+const assert=(ok,message)=>{if(!ok)throw Error(message);};
+const run=(name,fn)=>{try{fn();results.push('PASS '+name);}catch(e){results.push('FAIL '+name+': '+e.message);}};
+const frame=new FrameMono({columns:40,rows:12}).mount(document.querySelector('#fixture'));
+const base=()=>[{id:'name',type:'input',x:1,y:1,width:20,value:'начало',label:'name'},{id:'action',type:'button',x:1,y:3,text:'[ok]'}];
+run('focused input and selection survive live data refresh',()=>{
+ frame.render(base());const input=frame.nodes.get('name').el;input.focus();input.value='набранный текст';input.setSelectionRange(4,8);
+ frame.render(base());assert(frame.nodes.get('name').el===input,'input replaced');assert(document.activeElement===input,'focus lost');assert(input.value==='набранный текст','draft overwritten');assert(input.selectionStart===4&&input.selectionEnd===8,'selection lost');
+});
+run('callbacks update without stale closures',()=>{
+ let value=0;frame.render([{id:'b',type:'button',x:1,y:1,text:'[b]',onActivate:()=>value=1}]);
+ frame.render([{id:'b',type:'button',x:1,y:1,text:'[b]',onActivate:()=>value=2}]);frame.nodes.get('b').el.click();assert(value===2,'stale handler');
+});
+run('native disabled controls cannot activate',()=>{
+ let called=false;frame.render([{id:'b',type:'button',x:1,y:1,text:'[b]',disabled:true,onActivate:()=>called=true}]);frame.nodes.get('b').el.click();assert(!called,'disabled activated');
+});
+run('menu keyboard moves focus and Escape restores trigger',()=>{
+ frame.render([{id:'m',type:'menu',x:1,y:1,text:'[SSH]',options:[{text:'one'},{text:'two'}]}]);const button=frame.nodes.get('m').el;button.click();
+ assert(document.activeElement.textContent==='one','initial menu focus');document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+ assert(document.activeElement.textContent==='two','arrow navigation');document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+ assert(!frame.menu&&document.activeElement===button,'Escape did not restore focus');
+});
+run('native hit boxes align with character coordinates',()=>{
+ frame.render([{id:'b',type:'button',x:3,y:4,width:8,text:'[button]'}]);const a=frame.element.getBoundingClientRect(),b=frame.nodes.get('b').el.getBoundingClientRect();
+ assert(b.left-a.left===24&&b.top-a.top===64&&b.width===64,'incorrect geometry');
+});
+run('duplicate ids rejected before mutating scene',()=>{
+ const old=frame.items;let rejected=false;try{frame.render([{id:'same',x:0,y:0},{id:'same',x:1,y:1}]);}catch{rejected=true;}assert(rejected&&frame.items===old,'partial mutation');
+});
+run('DOM content is literal, never interpreted as HTML',()=>{
+ frame.render([{id:'t',type:'text',x:0,y:0,text:'<img src=x onerror=alert(1)>'}]);assert(frame.layer.querySelector('img')===null,'HTML injection');
+});
+run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});
+output.textContent=results.join('\n');document.title=results.some(r=>r.startsWith('FAIL'))?'FAIL — framemono':'PASS — framemono';
+</script></html>
