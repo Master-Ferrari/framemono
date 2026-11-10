@@ -74,7 +74,7 @@ run('expanded menu is made of text branches and bracketed items',()=>{
  assert(lines[4].slice(6,10)==='╰ ()','empty option lost');
  assert(!frame.snapshot().includes('underlying'),'menu did not overwrite cells');
  frame.closeMenu();
- assert(frame.snapshot().includes('underlying text')&&frame.snapshot().includes('╭ SSH ╮'),'closed menu did not restore cells');
+ assert(frame.snapshot().includes('underlying text')&&frame.snapshot().includes(' (SSH)'),'closed menu did not restore cells');
 });
 run('pointer hold changes brackets until release outside the surface',()=>{
  frame.render([{id:'b',type:'button',x:2,y:2,text:'[hold]'}]);
@@ -102,8 +102,8 @@ run('disabled buttons never enter held state',()=>{
 
 run('action hit area excludes reserved whitespace and tracks updated label',()=>{
  frame.render([{id:'m',type:'menu',x:6,y:2,text:'[SSH]',width:12,options:[{text:'one'},{text:'long-name'}]}]);
- assert(frame.hitAt(12,2)?.id==='m'&&!frame.hitAt(13,2),'right padding is clickable');
- assert(frame.nodes.get('m').el.getBoundingClientRect().width===56,'native control includes padding');
+ assert(frame.hitAt(11,2)?.id==='m'&&!frame.hitAt(12,2)&&!frame.hitAt(6,2),'right padding is clickable');
+ assert(frame.nodes.get('m').el.getBoundingClientRect().width===40,'native control includes padding');
  frame.nodes.get('m').el.click();
  assert(frame.hitAt(12,3)?.menuIndex===0&&!frame.hitAt(13,3),'menu padding is clickable');
  assert(!frame.hitAt(6,3),'branch is clickable');
@@ -159,6 +159,17 @@ run('dropdown options color only on hover while open trigger stays colored',()=>
  assert(frame.grid.cells[4][8].color===frame.palette.foreground,'hover color persists after leaving');
  frame.closeMenu(true);
  assert(frame.grid.cells[2][6].color===frame.palette.foreground,'focus colors closed trigger');
+});
+
+
+run('dropdown label keeps its cell position when opening and closing',()=>{
+ frame.render([{id:'m',type:'menu',x:6,y:2,text:'[SSH]',options:[{text:'one'}]}]);
+ const before=frame.grid.cells[2].map(c=>c?.glyph??' ').join('');
+ assert(before.slice(6,13)===' (SSH) ','wrong closed frame');
+ frame.nodes.get('m').el.click();
+ const opened=frame.grid.cells[2].map(c=>c?.glyph??' ').join('');
+ assert(opened.slice(6,13)==='╭ SSH ╮'&&opened.indexOf('SSH')===before.indexOf('SSH'),'label moved');
+ frame.closeMenu();assert(frame.grid.cells[2].map(c=>c?.glyph??' ').join('')===before,'closing moved label');
 });
 
 run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});

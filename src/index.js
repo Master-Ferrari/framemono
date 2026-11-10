@@ -86,9 +86,13 @@ export class FrameMono {
   displayText(item){
     const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);
     if(held&&item.heldText!==undefined)return item.heldText;
-    if(item.type==='menu')return '╭ '+buttonText(item.text??'',false,true).slice(1,-1)+' ╮';
+    if(item.type==='menu'){
+      const label=buttonText(item.text??'',false,true).slice(1,-1);
+      return item.id===this.menuId?'╭ '+label+' ╮':' ('+label+') ';
+    }
     return buttonText(item.text??'',held);
   }
+  actionOffset(item){return item.type==='menu'&&item.id!==this.menuId?1:0;}
   actionWidth(item){
     const text=fitText(this.displayText(item),item.width??Math.max(1,textWidth(this.displayText(item))),item.ellipsis??true);
     return textWidth(text.trimEnd());
@@ -102,7 +106,7 @@ export class FrameMono {
         return !option.disabled&&x>=m.x+2&&x<m.x+2+width?{menuIndex:index}:null;
       }
     }
-    return [...this.items].reverse().find(i=>['button','link','menu','input'].includes(i.type)&&!i.disabled&&x>=i.x&&x<i.x+(i.type==='input'?i.width:this.actionWidth(i))&&y>=i.y&&y<i.y+(i.height??1));
+    return [...this.items].reverse().find(i=>['button','link','menu','input'].includes(i.type)&&!i.disabled&&x>=i.x+this.actionOffset(i)&&x<i.x+(i.type==='input'?i.width:this.actionWidth(i))&&y>=i.y&&y<i.y+(i.height??1));
   }
   syncSelection(){
     const text=this.grid.cells.map(row=>row.map(c=>c?.continuation?'':c?.glyph??' ').join('')).join('\n');
@@ -189,7 +193,7 @@ export class FrameMono {
     }
     entry.item=item;const el=entry.el;
     const width=['button','link','menu'].includes(item.type)?this.actionWidth(item):item.width??Math.max(1,textWidth(item.text??'')),height=item.height??1;
-    Object.assign(el.style,{left:item.x*this.cellWidth+'px',top:item.y*this.cellHeight+'px',width:width*this.cellWidth+'px',height:height*this.cellHeight+'px'});
+    Object.assign(el.style,{left:(item.x+this.actionOffset(item))*this.cellWidth+'px',top:item.y*this.cellHeight+'px',width:(width-this.actionOffset(item))*this.cellWidth+'px',height:height*this.cellHeight+'px'});
     // DOM order is scene order, hence predictable Tab / screen-reader traversal.
     const index=this.items.indexOf(item),next=this.layer.children[index];
     if(next!==el)this.layer.insertBefore(el,next??null);
