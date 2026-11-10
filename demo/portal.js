@@ -30,7 +30,7 @@ function draw(){
     keys.forEach((key,i)=>{
       const y=9+i*2;
       list.push(text('mark-'+key.id,3,y,'●'),text('name-'+key.id,8,y,key.name,right-28));
-      list.push({id:'ssh-'+key.id,type:'menu',x:right-19,y,text:copied===key.id?'[скопировано]':'[SSH]',width:12,
+      list.push({id:'ssh-'+key.id,type:'menu',x:right-19,y,text:copied===key.id?'[copied]':'[SSH]',width:12,
         label:'SSH для '+key.name,options:machines.map(vm=>({text:vm.name,onActivate:async()=>{
           try{await navigator.clipboard.writeText('ssh '+vm.name);copied=key.id;draw();setTimeout(()=>{copied=null;draw();},1000);}
           catch{notice='буфер обмена недоступен';draw();}
