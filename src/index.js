@@ -80,8 +80,12 @@ export class FrameMono {
     this.element.addEventListener('keydown',this.onKey);
     this.fontReady=Promise.resolve().then(()=>document.fonts?.load(`${this.fontSize}px "PT Mono"`)).then(()=>{if(!this.disposed)this.paint();});
   }
+  displayText(item){
+    const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);
+    return held&&item.heldText!==undefined?item.heldText:buttonText(item.text??'',held);
+  }
   actionWidth(item){
-    const text=fitText(item.text??'',item.width??Math.max(1,textWidth(item.text??'')),item.ellipsis??true);
+    const text=fitText(this.displayText(item),item.width??Math.max(1,textWidth(this.displayText(item))),item.ellipsis??true);
     return textWidth(text.trimEnd());
   }
   hitAt(x,y){
@@ -220,7 +224,7 @@ export class FrameMono {
       if(item.type==='input'&&document.activeElement===this.nodes.get(item.id)?.el)continue;
       const value=item.type==='input'?(this.nodes.get(item.id)?.el.value||item.placeholder||''):item.text??'';
       const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);
-      const text=item.inputType==='password'?'•'.repeat(glyphs(value).length):['button','link','menu'].includes(item.type)?buttonText(value,held):value;
+      const text=item.inputType==='password'?'•'.repeat(glyphs(value).length):['button','link','menu'].includes(item.type)?this.displayText(item):value;
       const lines=item.wrap?wrapText(text,width).slice(0,item.height??1):[fitText(text,width,item.ellipsis??true)];
       lines.forEach((line,i)=>this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1}));
       if(item.type==='input'){c.fillStyle=p.line;c.fillRect(item.x*cw,(item.y+1)*ch-1,width*cw,1);}

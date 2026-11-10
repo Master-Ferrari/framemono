@@ -112,6 +112,16 @@ run('action hit area excludes reserved whitespace and tracks updated label',()=>
  assert(frame.hitAt(17,2)?.id==='m'&&!frame.hitAt(18,2),'updated label hit area is incorrect');
 });
 
+
+run('custom held label is rendered without changing the default style',()=>{
+ frame.render([{id:'b',type:'button',x:2,y:2,width:12,text:'[SSH]',heldText:'【SSH】'}]);
+ frame.nodes.get('b').el.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}));
+ assert(frame.snapshot().includes('【SSH】'),'custom held label missing');
+ assert(frame.actionWidth(frame.items[0])===7,'wide bracket width incorrect');
+ window.dispatchEvent(new KeyboardEvent('keyup',{key:' '}));
+ assert(frame.snapshot().includes('[SSH]'),'resting label not restored');
+});
+
 run('dispose removes the complete interactive surface',()=>{frame.dispose();assert(!document.querySelector('.fm'),'surface leaked');assert(frame.nodes.size===0,'nodes leaked');});
 output.textContent=results.join('\n');document.title=results.some(r=>r.startsWith('FAIL'))?'FAIL — framemono':'PASS — framemono';
 </script></html>
