@@ -1,4 +1,4 @@
-import { hasPtMonoGlyph } from './font-coverage.js';
+﻿import { hasPtMonoGlyph } from './font-coverage.js';
 import { Grid, glyphs, widthOf, textWidth, fitText, wrapText, wrapWords } from './grid.js';
 export { Grid, glyphs, widthOf, textWidth, fitText, wrapText, wrapWords };
 
@@ -200,7 +200,7 @@ export class FrameMono {
     if (held && item.heldText !== undefined) return item.heldText;
     if (item.type === 'menu') {
       const label = buttonText(item.text ?? '', false, true).slice(1, -1);
-      if (item.id === this.menuId) return '╭ ' + label + '  ';
+      if (item.id === this.menuId) return 'â•­ ' + label + '  ';
       return item.compact ? '(' + label + ')' : ' (' + label + ') ';
     }
     return buttonText(item.text ?? '', held);
@@ -376,14 +376,22 @@ export class FrameMono {
 
   resize() {
     const w = this.columns * this.cellWidth;
-    const h = this.rows * this.cellHeight;
+    const fullH = this.rows * this.cellHeight;
     const dpr = window.devicePixelRatio || 1;
     this.element.style.width = w + 'px';
-    this.element.style.height = h + 'px';
-    this.canvas.width = Math.round(w * dpr);
-    this.canvas.height = Math.round(h * dpr);
+    this.element.style.height = fullH + 'px';
+    let canvasRows = this.rows;
+    if (this.scrollHost) {
+      const hostH = this.scrollHost.clientHeight || (this.viewportRows ?? this.rows) * this.cellHeight;
+      canvasRows = Math.min(this.rows, Math.max(4, Math.ceil(hostH / this.cellHeight) + 2));
+    }
+    const canvasH = canvasRows * this.cellHeight;
+    this.canvasRows = canvasRows;
+    this.canvas.width = Math.max(1, Math.round(w * dpr));
+    this.canvas.height = Math.max(1, Math.round(canvasH * dpr));
     this.canvas.style.width = w + 'px';
-    this.canvas.style.height = h + 'px';
+    this.canvas.style.height = canvasH + 'px';
+    if (!this.scrollHost) this.canvas.style.top = '0px';
     this.dpr = dpr;
     this.paint();
   }
@@ -761,6 +769,7 @@ export class FrameMono {
         label: item.label ?? item.id,
       }).mount(el);
       view.scrollHost = el;
+      view.viewportRows = item.height;
       entry = { el, view, item };
       this.nodes.set(item.id, entry);
       this.layer.append(el);
@@ -784,9 +793,12 @@ export class FrameMono {
         { passive: false }
       );
       el.addEventListener('scroll', () => {
-        view.hovered = null;
-        view.menuHover = null;
-        view.paint();
+        if (view.hovered !== null || view.menuHover !== null) {
+          view.hovered = null;
+          view.menuHover = null;
+          view.layoutCells();
+        }
+        view.paintCanvas();
         this.updateScrollbar(entry);
       });
       el.addEventListener('scrollend', () => {
@@ -795,6 +807,8 @@ export class FrameMono {
     }
     entry.item = item;
     const { el, view } = entry;
+    const prevVp = view.viewportRows;
+    view.viewportRows = item.height;
     Object.assign(el.style, {
       left: item.x * this.cellWidth + 'px',
       top: item.y * this.cellHeight + 'px',
@@ -802,10 +816,12 @@ export class FrameMono {
       height: item.height * this.cellHeight + 'px',
     });
     el.setAttribute('aria-label', item.label ?? item.id);
-    if (view.columns !== columns || view.rows !== rows) {
-      view.grid = new Grid(columns, rows);
-      view.columns = columns;
-      view.rows = rows;
+    if (view.columns !== columns || view.rows !== rows || prevVp !== item.height) {
+      if (view.columns !== columns || view.rows !== rows) {
+        view.grid = new Grid(columns, rows);
+        view.columns = columns;
+        view.rows = rows;
+      }
       view.resize();
     }
     view.render(children);
@@ -980,7 +996,7 @@ export class FrameMono {
       height: item.height * this.cellHeight + 'px',
     });
     rail.hidden = !m.max;
-    rail.setAttribute('aria-label', item.label ?? 'прокрутка');
+    rail.setAttribute('aria-label', item.label ?? 'Ð¿Ñ€Ð¾ÐºÑ€ÑƒÑ‚ÐºÐ°');
     rail.setAttribute('aria-valuemax', String(m.max / this.cellHeight));
     rail.setAttribute('aria-valuenow', String(Math.round(entry.el.scrollTop / this.cellHeight)));
     this.paint();
@@ -1068,7 +1084,7 @@ export class FrameMono {
     options.forEach((option, index) => {
       const b = document.createElement('button');
       b.type = 'button';
-      const prefix = index === options.length - 1 ? '╰ ' : '├ ';
+      const prefix = index === options.length - 1 ? 'â•° ' : 'â”œ ';
       const lbl = fitText(buttonText(option.text, false, true), listW - 2);
       b.textContent = prefix + lbl;
       b.setAttribute('role', 'menuitem');
@@ -1103,7 +1119,7 @@ export class FrameMono {
         for (let r = 0; r < visibleRows; r++) {
           const sp = document.createElement('span');
           const thumb = r >= start && r < start + length;
-          sp.textContent = thumb ? '┃' : '│';
+          sp.textContent = thumb ? 'â”ƒ' : 'â”‚';
           sp.style.color = thumb ? (railHover || drag ? this.palette.positive : this.palette.foreground) : this.palette.line;
           nodes.push(sp);
         }
@@ -1221,7 +1237,7 @@ export class FrameMono {
           if (m.max) {
             for (let row = 0; row < item.height; row++) {
               const thumb = row >= m.start && row < m.start + m.length;
-              this.grid.write(item.x + item.width - 1, item.y + row, thumb ? '┃' : '│', {
+              this.grid.write(item.x + item.width - 1, item.y + row, thumb ? 'â”ƒ' : 'â”‚', {
                 color: thumb ? (entry.railHover || entry.drag ? p.positive : p.foreground) : p.line,
               });
             }
@@ -1231,14 +1247,14 @@ export class FrameMono {
       }
       if (item.type === 'line') {
         const w = item.width ?? this.columns - item.x;
-        this.grid.write(item.x, item.y, (item.char || '─').repeat(Math.max(0, Math.min(w, this.columns - item.x))), {
+        this.grid.write(item.x, item.y, (item.char || 'â”€').repeat(Math.max(0, Math.min(w, this.columns - item.x))), {
           color: item.color ?? p.line,
         });
         continue;
       }
       if (item.type === 'vline') {
         const h = item.height ?? this.rows - item.y;
-        const ch = item.char || '│';
+        const ch = item.char || 'â”‚';
         for (let i = 0; i < h; i++) {
           this.grid.write(item.x, item.y + i, ch, { color: item.color ?? p.line });
         }
@@ -1248,7 +1264,7 @@ export class FrameMono {
         const entry = this.nodes.get(item.id);
         const hot = entry?.hover || entry?.dragging;
         const h = item.height ?? this.rows - item.y;
-        const ch = hot ? '┃' : item.char || '┆';
+        const ch = hot ? 'â”ƒ' : item.char || 'â”†';
         const col = hot ? p.positive : item.color ?? p.line;
         for (let i = 0; i < h; i++) {
           this.grid.write(item.x, item.y + i, ch, { color: col });
@@ -1259,31 +1275,31 @@ export class FrameMono {
         const w = Math.max(2, item.width ?? 10);
         const h = Math.max(2, item.height ?? 3);
         const bc = item.color ?? p.line;
-        const tl = item.sharp ? '┌' : '╭';
-        const tr = item.sharp ? '┐' : '╮';
-        const bl = item.sharp ? '└' : '╰';
-        const br = item.sharp ? '┘' : '╯';
+        const tl = item.sharp ? 'â”Œ' : 'â•­';
+        const tr = item.sharp ? 'â”' : 'â•®';
+        const bl = item.sharp ? 'â””' : 'â•°';
+        const br = item.sharp ? 'â”˜' : 'â•¯';
         if (item.bg) this.grid.fillBg(item.x, item.y, w, h, item.bg);
         const titleStr = item.title ? ' ' + fitText(item.title, Math.max(0, w - 4)) + ' ' : '';
         const topFill = Math.max(0, w - 2 - textWidth(titleStr));
-        this.grid.write(item.x, item.y, tl + (titleStr ? '─' + titleStr + '─'.repeat(Math.max(0, topFill - 1)) : '─'.repeat(w - 2)) + tr, {
+        this.grid.write(item.x, item.y, tl + (titleStr ? 'â”€' + titleStr + 'â”€'.repeat(Math.max(0, topFill - 1)) : 'â”€'.repeat(w - 2)) + tr, {
           color: bc,
         });
         if (titleStr) {
           this.grid.write(item.x + 2, item.y, titleStr, { color: item.titleColor ?? p.positive });
         }
         for (let r = 1; r < h - 1; r++) {
-          this.grid.write(item.x, item.y + r, '│', { color: bc });
-          this.grid.write(item.x + w - 1, item.y + r, '│', { color: bc });
+          this.grid.write(item.x, item.y + r, 'â”‚', { color: bc });
+          this.grid.write(item.x + w - 1, item.y + r, 'â”‚', { color: bc });
         }
         if (Array.isArray(item.dividers)) {
           for (const dr of item.dividers) {
             if (dr > 0 && dr < h - 1) {
-              this.grid.write(item.x, item.y + dr, '├' + '─'.repeat(w - 2) + '┤', { color: bc });
+              this.grid.write(item.x, item.y + dr, 'â”œ' + 'â”€'.repeat(w - 2) + 'â”¤', { color: bc });
             }
           }
         }
-        this.grid.write(item.x, item.y + h - 1, bl + '─'.repeat(w - 2) + br, { color: bc });
+        this.grid.write(item.x, item.y + h - 1, bl + 'â”€'.repeat(w - 2) + br, { color: bc });
         continue;
       }
       if (item.type === 'art') {
@@ -1355,7 +1371,7 @@ export class FrameMono {
             const m = this.scrollbarMetrics(entry);
             for (let row = 0; row < height; row++) {
               const thumb = row >= m.start && row < m.start + m.length;
-              this.grid.write(item.x + width - 1, item.y + row, thumb ? '┃' : '│', {
+              this.grid.write(item.x + width - 1, item.y + row, thumb ? 'â”ƒ' : 'â”‚', {
                 color: thumb ? (entry.railHover || entry.drag ? p.positive : p.foreground) : p.line,
               });
             }
@@ -1373,7 +1389,7 @@ export class FrameMono {
       const held = !item.disabled && (this.pressed?.id === item.id || (item.type === 'menu' && this.menuId === item.id));
       const text =
         item.inputType === 'password'
-          ? '•'.repeat(glyphs(value).length)
+          ? 'â€¢'.repeat(glyphs(value).length)
           : ['button', 'link', 'menu'].includes(item.type)
             ? this.displayText(item)
             : value;
@@ -1418,12 +1434,11 @@ export class FrameMono {
               ? p.negative
               : p.positive
             : p.foreground;
-        const menuBg = p.menuBackground || p.background;
-        this.grid.fillBg(x, y + row, width, 1, menuBg);
-        this.grid.write(x, y + row, ' '.repeat(width), { color: p.foreground, bg: menuBg });
-        this.grid.write(x, y + row, i === options.length - 1 ? '╰ ' : '├ ', { color: p.foreground, bg: menuBg });
+        this.grid.fillBg(x, y + row, width, 1, '#1b132e');
+        this.grid.write(x, y + row, ' '.repeat(width), { color: p.foreground, bg: '#1b132e' });
+        this.grid.write(x, y + row, i === options.length - 1 ? 'â•° ' : 'â”œ ', { color: p.foreground, bg: '#1b132e' });
         const label = fitText(buttonText(option.text, held, true), width - 2);
-        this.grid.write(x + 2, y + row, label, { color, alpha: option.disabled ? 0.4 : 1, bg: menuBg });
+        this.grid.write(x + 2, y + row, label, { color, alpha: option.disabled ? 0.4 : 1, bg: '#1b132e' });
         if (held) this.emboldenButton(x + 2, y + row, label);
       });
     }
@@ -1435,9 +1450,19 @@ export class FrameMono {
     if (!this.context || this.disposed) return;
     const c = this.context;
     const { cellWidth: cw, cellHeight: ch, palette: p } = this;
+    const visRows = this.canvasRows || this.rows;
+    let startRow = 0;
+    if (this.scrollHost && visRows < this.rows) {
+      startRow = Math.max(0, Math.min(this.rows - visRows, Math.floor(this.scrollHost.scrollTop / ch)));
+      this.canvas.style.top = startRow * ch + 'px';
+    } else {
+      this.canvas.style.top = '0px';
+    }
+    const endRow = Math.min(this.rows, startRow + visRows);
+
     c.setTransform(this.dpr ?? 1, 0, 0, this.dpr ?? 1, 0, 0);
     c.fillStyle = p.background;
-    c.fillRect(0, 0, this.columns * cw, this.rows * ch);
+    c.fillRect(0, 0, this.columns * cw, (endRow - startRow) * ch);
     c.font = `${this.fontSize}px ${this.fontFamily}`;
     this.selection.style.letterSpacing = cw - c.measureText(' ').width + 'px';
     c.textBaseline = 'middle';
@@ -1450,13 +1475,14 @@ export class FrameMono {
       c.textBaseline = 'middle';
     }
 
-    for (let y = 0; y < this.rows; y++) {
+    for (let y = startRow; y < endRow; y++) {
+      const py = (y - startRow) * ch;
       for (let x = 0; x < this.columns; x++) {
         const cell = this.grid.cells[y][x];
         if (!cell || cell.continuation) continue;
         if (cell.bg) {
           c.fillStyle = cell.bg;
-          c.fillRect(x * cw, y * ch, cell.width * cw, ch);
+          c.fillRect(x * cw, py, cell.width * cw, ch);
         }
         if (!cell.glyph || cell.glyph === ' ') continue;
         c.save();
@@ -1464,23 +1490,23 @@ export class FrameMono {
         c.globalAlpha = cell.alpha ?? 1;
         if (!hasPtMonoGlyph(cell.glyph)) {
           c.textAlign = 'center';
-          c.fillText(cell.glyph, (x + cell.width / 2) * cw, (y + 0.5) * ch);
+          c.fillText(cell.glyph, (x + cell.width / 2) * cw, py + 0.5 * ch);
           if (cell.embolden) {
             c.strokeStyle = cell.color ?? p.foreground;
             c.lineWidth = 0.6;
             c.lineJoin = 'round';
-            c.strokeText(cell.glyph, (x + cell.width / 2) * cw, (y + 0.5) * ch);
+            c.strokeText(cell.glyph, (x + cell.width / 2) * cw, py + 0.5 * ch);
           }
         } else {
           c.beginPath();
-          c.rect(x * cw, y * ch, cell.width * cw, ch);
+          c.rect(x * cw, py, cell.width * cw, ch);
           c.clip();
-          c.fillText(cell.glyph, x * cw, (y + 0.5) * ch, cell.width * cw);
+          c.fillText(cell.glyph, x * cw, py + 0.5 * ch, cell.width * cw);
           if (cell.embolden) {
             c.strokeStyle = cell.color ?? p.foreground;
             c.lineWidth = 0.6;
             c.lineJoin = 'round';
-            c.strokeText(cell.glyph, x * cw, (y + 0.5) * ch, cell.width * cw);
+            c.strokeText(cell.glyph, x * cw, py + 0.5 * ch, cell.width * cw);
           }
         }
         c.restore();
@@ -1488,8 +1514,9 @@ export class FrameMono {
     }
 
     for (const u of this.inputUnderlines) {
+      if (u.y < startRow || u.y >= endRow) continue;
       c.fillStyle = u.active ? p.positive : p.line;
-      c.fillRect(u.x * cw, (u.y + 1) * ch - 1, u.width * cw, 1);
+      c.fillRect(u.x * cw, (u.y - startRow + 1) * ch - 1, u.width * cw, 1);
     }
   }
 
