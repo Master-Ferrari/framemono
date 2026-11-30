@@ -61,13 +61,21 @@ ui.render([
 
 | type | поля |
 | --- | --- |
-| text | text, width, height, wrap, ellipsis, color |
-| line | width; тонкая горизонтальная линия |
-| button | text, onActivate, disabled, intent |
+| text | text, width, height, wrap, ellipsis, marquee, color, bg, alpha |
+| line | width, char, color; тонкая горизонтальная линия |
+| vline | height, char, color; вертикальная линия |
+| box | width, height, title, titleColor, color, bg, sharp, dividers |
+| art | lines, width, height, color, alpha, inkBg, inkHalo |
+| button | text, onActivate, disabled, intent, fullHitWidth, wrap, bg |
 | link | text, href, onActivate, intent |
-| input | value, onInput, onSubmit, label, inputType, inputMode, maxLength, autocomplete |
-| menu | text, options: [{text, onActivate, disabled}] |
-| image | src, width, height, label |
+| input | value, placeholder, onInput, onSubmit, label, inputType, inputMode, maxLength, autocomplete, noUnderline |
+| textarea | value, placeholder, width, height, onInput, onSubmit, label, noUnderline, forceClear (с нативным ASCII-скроллбаром) |
+| menu | text, compact, options: [{text, onActivate, disabled}] (с ASCII-скроллбаром и автозакрытием по клику вне меню) |
+| scroll | width, height, items, contentRows, label (прокручиваемая область с ASCII-скроллбаром) |
+| overlay | width, height, items, background, onDismiss, label (модальное окно поверх scrim) |
+| splitter | height, char, color, onDrag (перетаскиваемый вертикальный разделитель) |
+| drag | width, height, onDoubleClick (область перетаскивания frameless-окна) |
+| image | src, width, height, label, pixelated, bg |
 
 Общие поля: `id`, `x`, `y`, опциональные `width` и `height`.
 Семантика `intent: 'danger'` даёт красный hover, обычные действия — зелёный.

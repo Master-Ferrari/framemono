@@ -1,384 +1,1567 @@
 import { hasPtMonoGlyph } from './font-coverage.js';
+import { Grid, glyphs, widthOf, textWidth, fitText, wrapText, wrapWords } from './grid.js';
+export { Grid, glyphs, widthOf, textWidth, fitText, wrapText, wrapWords };
 
-import { Grid, glyphs, widthOf, textWidth, fitText, wrapText } from './grid.js';
-export { Grid, textWidth, fitText, wrapText };
 export function buttonText(text, held = false, bracket = false) {
-  text=String(text);
-  const enclosed=text.startsWith('[')&&text.endsWith(']')||text.startsWith('(')&&text.endsWith(')');
-  const label=enclosed?text.slice(1,-1):text;
-  return enclosed||bracket?'('+label+')':text;
+  text = String(text);
+  const enclosed = (text.startsWith('[') && text.endsWith(']')) || (text.startsWith('(') && text.endsWith(')'));
+  const label = enclosed ? text.slice(1, -1) : text;
+  return enclosed || bracket ? '(' + label + ')' : text;
 }
-const defaults = { background:'#0c0c0d', foreground:'#c1c1c3', line:'#29292c', positive:'#8cad8f', negative:'#c68e94' };
+
+const ACTIVE_MENU_VIEWS = new Set();
+
+const defaults = {
+  background: '#0c0c0d',
+  foreground: '#c1c1c3',
+  line: '#29292c',
+  positive: '#8cad8f',
+  negative: '#c68e94',
+};
+
 /** Fixed-cell canvas surface; all coordinates and widths are integer cells. */
 export class FrameMono {
-  constructor({ columns=76, rows=34, cellWidth=8, cellHeight=16, fontSize=13,
-    fontFamily='"PT Mono", monospace', palette={}, label='text interface' } = {}) {
+  constructor({
+    columns = 76,
+    rows = 34,
+    cellWidth = 8,
+    cellHeight = 16,
+    fontSize = 13,
+    fontFamily = '"PT Mono", monospace',
+    palette = {},
+    label = 'text interface',
+    onBeforeCells = null,
+  } = {}) {
     this.grid = new Grid(columns, rows);
-    for (const value of [cellWidth,cellHeight,fontSize]) if (!Number.isFinite(value) || value <= 0) throw new RangeError('invalid font metrics');
-    Object.assign(this,{columns,rows,cellWidth,cellHeight,fontSize,fontFamily});
-    this.palette={...defaults,...palette}; this.items=[]; this.nodes=new Map(); this.focused=null; this.hovered=null; this.scale=1; this.disposed=false;
-    this.element=document.createElement('div'); this.element.className='fm'; this.element.setAttribute('role','group'); this.element.setAttribute('aria-label',label);
-    this.element.style.font=`${fontSize}px/${cellHeight}px ${fontFamily}`;
-    for (const [k,v] of Object.entries({ink:this.palette.foreground,bg:this.palette.background,line:this.palette.line,pos:this.palette.positive})) this.element.style.setProperty('--fm-'+k,v);
-    this.element.style.background=this.palette.background;
-    this.canvas=document.createElement('canvas'); this.canvas.setAttribute('aria-hidden','true');
-    this.layer=document.createElement('div'); this.layer.className='fm-layer';
-    const style=document.createElement('link');style.rel='stylesheet';style.href=new URL('./style.css',import.meta.url).href;
-    this.styleReady=new Promise((resolve,reject)=>{style.onload=resolve;style.onerror=()=>reject(new Error('framemono stylesheet failed to load'));});
-    this.selection=document.createElement('pre');this.selection.className='fm-select';this.selection.setAttribute('aria-hidden','true');
-    this.selectionText=document.createTextNode('');this.selection.append(this.selectionText);
-    this.element.append(style,this.canvas,this.layer,this.selection); this.context=this.canvas.getContext('2d');
-    const cellAt=e=>{const r=this.element.getBoundingClientRect(),scale=r.width/(this.columns*this.cellWidth)||1;return {x:Math.floor((e.clientX-r.left)/scale/this.cellWidth),y:Math.floor((e.clientY-r.top)/scale/this.cellHeight)};};
-    this.pressed=null;
-    this.selection.addEventListener('pointerdown',e=>{
-      if(e.button!==0)return;
-      const {x,y}=cellAt(e),hit=this.hitAt(x,y);
-      if(hit&&hit.type!=='input'){this.pressed=hit.menuIndex!==undefined?{menuIndex:hit.menuIndex}:{id:hit.id};this.paint();}
-    });
-    this.releaseHold=()=>{if(this.pressed){this.pressed=null;this.paint();}};
-    window.addEventListener('pointerup',this.releaseHold);
-    window.addEventListener('pointercancel',this.releaseHold);
-    window.addEventListener('blur',this.releaseHold);
-    this.releaseKey=e=>{if(e.key===' '||e.key==='Enter')this.releaseHold();};
-    window.addEventListener('keyup',this.releaseKey);
-    this.selection.addEventListener('pointermove',e=>{
-      const {x,y}=cellAt(e);const hit=this.hitAt(x,y);this.selection.style.cursor=hit?(hit.type==='input'?'text':'pointer'):'default';
-      this.hovered=hit?.id??null;this.menuHover=hit?.menuIndex??null;this.paint();
-    });
-    this.selection.addEventListener('pointerleave',()=>{this.hovered=null;this.menuHover=null;this.paint();});
-    this.selection.addEventListener('click',e=>{
-      if(!window.getSelection()?.isCollapsed)return;
-      const {x,y}=cellAt(e),hit=this.hitAt(x,y);if(!hit)return;
-      if(hit.menuIndex!==undefined){this.menu?.children[hit.menuIndex]?.click();return;}
-      const el=this.nodes.get(hit.id)?.el;if(!el||el.disabled)return;el.focus();if(el.tagName!=='INPUT')el.click();
-    });
-    if(!this.context) throw new Error('Canvas 2D is unavailable');
-    this.resize();
-    this.onWindowResize=()=>this.resize(); window.addEventListener('resize',this.onWindowResize);
-    this.onOutside=e=>{ if(this.menu && !this.element.contains(e.target)) this.closeMenu(); };
-    document.addEventListener('pointerdown',this.onOutside);
-    this.onKey=e=>{if(e.key==='Escape' && this.menu){e.preventDefault();this.closeMenu(true);}};
-    this.element.addEventListener('keydown',this.onKey);
-    this.fontReady=this.styleReady.then(()=>document.fonts?.load(`${this.fontSize}px "PT Mono"`)).then(()=>{if(!this.disposed)this.paint();});
-  }
-  displayText(item){
-    const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);
-    if(held&&item.heldText!==undefined)return item.heldText;
-    if(item.type==='menu'){
-      const label=buttonText(item.text??'',false,true).slice(1,-1);
-      return item.id===this.menuId?'╭ '+label+'  ':' ('+label+') ';
+    for (const value of [cellWidth, cellHeight, fontSize]) {
+      if (!Number.isFinite(value) || value <= 0) throw new RangeError('invalid font metrics');
     }
-    return buttonText(item.text??'',held);
-  }
-  actionOffset(item){return item.type==='menu'&&item.id!==this.menuId?1:0;}
-  actionWidth(item){
-    const text=fitText(this.displayText(item),item.width??Math.max(1,textWidth(this.displayText(item))),item.ellipsis??true);
-    return textWidth(text.trimEnd());
-  }
-  hitAt(x,y){
-    if(this.menuInfo){
-      const m=this.menuInfo;
-      if(x>=m.x&&x<m.x+m.width&&y>=m.y&&y<m.y+Math.min(m.visibleRows,m.options.length)){
-        const index=y-m.y+(m.offset??0),option=m.options[index];
-        const width=textWidth(fitText(buttonText(option.text,false,true),m.width-2).trimEnd());
-        return !option.disabled&&x>=m.x+2&&x<m.x+2+width?{menuIndex:index}:null;
-      }
+    Object.assign(this, { columns, rows, cellWidth, cellHeight, fontSize, fontFamily, onBeforeCells });
+    this.palette = { ...defaults, ...palette };
+    this.items = [];
+    this.nodes = new Map();
+    this.focused = null;
+    this.hovered = null;
+    this.scale = 1;
+    this.disposed = false;
+    this.inputUnderlines = [];
+    this.overlayScrim = null;
+
+    this.element = document.createElement('div');
+    this.element.className = 'fm';
+    this.element.setAttribute('role', 'group');
+    this.element.setAttribute('aria-label', label);
+    this.element.style.font = `${fontSize}px/${cellHeight}px ${fontFamily}`;
+    for (const [k, v] of Object.entries({
+      ink: this.palette.foreground,
+      bg: this.palette.background,
+      line: this.palette.line,
+      pos: this.palette.positive,
+      ch: cellHeight + 'px',
+    })) {
+      this.element.style.setProperty('--fm-' + k, v);
     }
-    return [...this.items].reverse().find(i=>['button','link','menu','input'].includes(i.type)&&!i.disabled&&x>=i.x+this.actionOffset(i)&&x<i.x+(i.type==='input'?i.width:this.actionWidth(i))&&y>=i.y&&y<i.y+(i.height??1));
-  }
-  syncSelection(){
-    const text=this.grid.cells.map(row=>row.map(c=>c?.continuation?'':c?.glyph??' ').join('')).join('\n');
-    if(this.selectionText.data===text)return;
-    const selection=window.getSelection();
-    const inside=selection&&this.selection.contains(selection.anchorNode)&&this.selection.contains(selection.focusNode);
-    const offset=(node,n)=>{const range=document.createRange();range.selectNodeContents(this.selection);range.setEnd(node,n);return range.toString().length;};
-    const anchor=inside?offset(selection.anchorNode,selection.anchorOffset):0;
-    const focus=inside?offset(selection.focusNode,selection.focusOffset):0;
-    this.selectionText.data=text;
-    const fragment=document.createDocumentFragment();let pending='',special=false;
-    const flush=()=>{if(pending){fragment.append(document.createTextNode(pending));pending='';}};
-    this.grid.cells.forEach((row,y)=>{
-      for(const cell of row){
-        if(cell?.continuation)continue;
-        const glyph=cell?.glyph??' ';
-        if(cell&&!hasPtMonoGlyph(glyph)){
-          special=true;flush();
-          const box=document.createElement('span');box.className='fm-fallback';
-          box.style.width=(cell.width*this.cellWidth)+'px';
-          const ink=document.createElement('span');ink.textContent=glyph;box.append(ink);fragment.append(box);
-        }else pending+=glyph;
-      }
-      if(y<this.rows-1)pending+='\n';
-    });flush();
-    this.selection.replaceChildren(special?fragment:this.selectionText);
-    if(inside){
-      const locate=offset=>{const walker=document.createTreeWalker(this.selection,NodeFilter.SHOW_TEXT);let node,last;while(node=walker.nextNode()){last=node;if(offset<=node.length)return [node,offset];offset-=node.length;}return [last,last?.length??0];};
-      const [a,ao]=locate(Math.min(anchor,text.length)),[f,fo]=locate(Math.min(focus,text.length));
-      if(a&&f)selection.setBaseAndExtent(a,ao,f,fo);
-    }
-  }
-  getElement(){return this.element;}
-  mount(parent){parent.append(this.element);return this;}
-  resize(){
-    const w=this.columns*this.cellWidth,h=this.rows*this.cellHeight,dpr=window.devicePixelRatio||1;
-    this.element.style.width=w+'px';this.element.style.height=h+'px';
-    this.canvas.width=Math.round(w*dpr);this.canvas.height=Math.round(h*dpr);
-    this.canvas.style.width=w+'px';this.canvas.style.height=h+'px';this.dpr=dpr;this.paint();
-  }
-  /** Explicit scaling; keeps the grid unchanged. Host should reserve scaled dimensions. */
-  setScale(scale){if(!Number.isFinite(scale)||scale<=0)throw new RangeError('invalid scale');this.scale=scale;this.element.style.transformOrigin='top left';this.element.style.transform=`scale(${scale})`;return this;}
-  /** Reconcile by stable IDs so polling never destroys a focused input. */
-  render(items){
-    if(this.disposed)throw new Error('surface is disposed');
-    const ids=new Set();
-    for(const item of items){
-      if(!item.id || ids.has(item.id))throw new Error('every item needs a unique id');
-      ids.add(item.id);
-      if(![item.x,item.y].every(Number.isInteger))throw new TypeError('coordinates must be integers');
-      if(item.type==='scroll'&&(!Number.isInteger(item.height)||item.height<1||!Number.isInteger(item.width)||item.width<2))throw new RangeError('scroll regions need width >= 2 and height >= 1');
-      if(item.width!==undefined && (!Number.isInteger(item.width)||item.width<1))throw new RangeError('invalid item width');
-    }
-    this.items=items.map(item=>({...item}));
-    if(this.menu){
-      const current=this.items.find(i=>i.id===this.menuId);
-      const signature=options=>JSON.stringify((options??[]).map(o=>[o.text,!!o.disabled]));
-      if(!current||current.disabled||current.type!=='menu'||signature(current.options)!==signature(this.menuInfo.options))this.closeMenu();
-    }
-    for(const [id,entry] of this.nodes)if(!ids.has(id)){entry.view?.dispose();entry.rail?.remove();entry.el.remove();this.nodes.delete(id);}
-    for(const item of this.items)this.reconcile(item);
-    this.paint();return this;
-  }
-  reconcile(item){
-    if(item.type==='scroll'){this.reconcileScroll(item);return;}
-    const tag={button:'button',menu:'button',input:'input',link:'a',image:'img'}[item.type]||'span';
-    let entry=this.nodes.get(item.id);
-    if(entry && entry.el.tagName.toLowerCase()!==tag){entry.view?.dispose();entry.rail?.remove();entry.el.remove();this.nodes.delete(item.id);entry=null;}
-    if(!entry){
-      const el=document.createElement(tag);el.className='fm-node';el.dataset.fmId=item.id;
-      entry={el,item};this.nodes.set(item.id,entry);this.layer.append(el);
-      el.addEventListener('focus',()=>{this.focused=item.id;this.paint();});
-      el.addEventListener('blur',()=>{if(this.focused===item.id)this.focused=null;this.paint();});
-      el.addEventListener('pointerenter',()=>{this.hovered=item.id;this.paint();});
-      el.addEventListener('pointerleave',()=>{if(this.hovered===item.id)this.hovered=null;this.paint();});
-      el.addEventListener('click',e=>{
-        const current=entry.item;if(current.disabled)return;
-        if(current.type==='menu'){this.menuId===current.id?this.closeMenu():this.openMenu(current,el);return;}
-        current.onActivate?.(e);
+    this.element.style.background = this.palette.background;
+
+    this.canvas = document.createElement('canvas');
+    this.canvas.setAttribute('aria-hidden', 'true');
+    this.layer = document.createElement('div');
+    this.layer.className = 'fm-layer';
+
+    const styleHref = new URL('./style.css', import.meta.url).href;
+    let existingStyle = document.querySelector(`link[href="${styleHref}"]`);
+    if (!existingStyle) {
+      const style = document.createElement('link');
+      style.rel = 'stylesheet';
+      style.href = styleHref;
+      this.styleReady = new Promise((resolve) => {
+        style.onload = resolve;
+        style.onerror = resolve;
       });
-      el.addEventListener('input',()=>{entry.item.value=el.value;entry.item.onInput?.(el.value);this.paint();});
-      el.addEventListener('keydown',e=>{
-        if(!entry.item.disabled&&['button','link','menu'].includes(entry.item.type)&&['Enter',' '].includes(e.key)){this.pressed={id:item.id};this.paint();}
-        if(e.key==='Enter'&&entry.item.type==='input'){e.preventDefault();entry.item.onSubmit?.(el.value);}
-        if(e.key==='ArrowDown'&&entry.item.type==='menu'){e.preventDefault();this.openMenu(entry.item,el);}});
+      document.head.append(style);
+    } else {
+      this.styleReady = Promise.resolve();
     }
-    entry.item=item;const el=entry.el;
-    const width=['button','link','menu'].includes(item.type)?this.actionWidth(item):item.width??Math.max(1,textWidth(item.text??'')),height=item.height??1;
-    Object.assign(el.style,{left:(item.x+this.actionOffset(item))*this.cellWidth+'px',top:item.y*this.cellHeight+'px',width:(width-this.actionOffset(item))*this.cellWidth+'px',height:height*this.cellHeight+'px'});
-    // DOM order is scene order, hence predictable Tab / screen-reader traversal.
-    const index=this.items.indexOf(item),next=this.layer.children[index];
-    if(next!==el)this.layer.insertBefore(el,next??null);
-    el.setAttribute('aria-label',item.label??item.text??item.id);
-    if(item.type==='line')el.setAttribute('aria-hidden','true');else el.removeAttribute('aria-hidden');
-    el.inert=item.x+width<=0||item.y+height<=0||item.x>=this.columns||item.y>=this.rows;
-    if(tag==='input'){
-      el.type=item.inputType??'text'; el.autocomplete=item.autocomplete??'off';
-      if(document.activeElement!==el)el.value=item.value??'';
-      el.maxLength=item.maxLength??256;el.disabled=!!item.disabled;
-      if(item.inputMode)el.inputMode=item.inputMode;
-    }else if(tag==='img'){
-      el.src=item.src;el.alt=item.label??'';el.style.opacity='1';el.style.objectFit='contain';el.style.imageRendering='pixelated';
-    }else{
-      el.textContent=item.text??'';
-      if(tag==='button'){el.type='button';el.disabled=!!item.disabled;}
-      if(tag==='a'){el.href=item.href;el.rel='noopener';}
-      if(item.type==='menu'){el.setAttribute('aria-haspopup','menu');el.setAttribute('aria-expanded',String(this.menuId===item.id));}
+
+    this.selection = document.createElement('pre');
+    this.selection.className = 'fm-select';
+    this.selection.setAttribute('aria-hidden', 'true');
+    this.selectionText = document.createTextNode('');
+    this.selection.append(this.selectionText);
+    this.element.append(this.canvas, this.layer, this.selection);
+    this.context = this.canvas.getContext('2d');
+
+    const cellAt = (e) => {
+      const r = this.element.getBoundingClientRect();
+      const scale = r.width / (this.columns * this.cellWidth) || 1;
+      return {
+        x: Math.floor((e.clientX - r.left) / scale / this.cellWidth),
+        y: Math.floor((e.clientY - r.top) / scale / this.cellHeight),
+      };
+    };
+
+    this.pressed = null;
+    this.selection.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const { x, y } = cellAt(e);
+      const hit = this.hitAt(x, y);
+      if (hit && hit.type !== 'input' && hit.type !== 'textarea') {
+        this.pressed = hit.menuIndex !== undefined ? { menuIndex: hit.menuIndex } : { id: hit.id };
+        this.paint();
+      }
+    });
+    this.releaseHold = () => {
+      if (this.pressed) {
+        this.pressed = null;
+        this.paint();
+      }
+    };
+    window.addEventListener('pointerup', this.releaseHold);
+    window.addEventListener('pointercancel', this.releaseHold);
+    window.addEventListener('blur', this.releaseHold);
+    this.releaseKey = (e) => {
+      if (e.key === ' ' || e.key === 'Enter') this.releaseHold();
+    };
+    window.addEventListener('keyup', this.releaseKey);
+
+    this.selection.addEventListener('pointermove', (e) => {
+      const { x, y } = cellAt(e);
+      const hit = this.hitAt(x, y);
+      this.selection.style.cursor = hit
+        ? hit.type === 'input' || hit.type === 'textarea'
+          ? 'text'
+          : 'pointer'
+        : 'default';
+      const nextHover = hit?.id ?? null;
+      const nextMenuHover = hit?.menuIndex ?? null;
+      const mHit = this.marqueeAt(x, y);
+      this.setMarqueeTarget(mHit);
+      if (nextHover !== this.hovered || nextMenuHover !== this.menuHover) {
+        this.hovered = nextHover;
+        this.menuHover = nextMenuHover;
+        this.paint();
+      }
+    });
+    this.selection.addEventListener('pointerleave', () => {
+      this.setMarqueeTarget(null);
+      if (this.hovered !== null || this.menuHover !== null) {
+        this.hovered = null;
+        this.menuHover = null;
+        this.paint();
+      }
+    });
+    this.selection.addEventListener('click', (e) => {
+      if (!window.getSelection()?.isCollapsed) return;
+      const { x, y } = cellAt(e);
+      const hit = this.hitAt(x, y);
+      if (!hit) return;
+      if (hit.menuIndex !== undefined) {
+        this.menu?.children[hit.menuIndex]?.click();
+        return;
+      }
+      const el = this.nodes.get(hit.id)?.el;
+      if (!el || el.disabled) return;
+      el.focus();
+      if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') el.click();
+    });
+
+    if (!this.context) throw new Error('Canvas 2D is unavailable');
+    this.resize();
+    this.onWindowResize = () => this.resize();
+    window.addEventListener('resize', this.onWindowResize);
+    this.onOutside = (e) => {
+      if (!this.menu) return;
+      if (this.menu.contains(e.target)) return;
+      if (e.target === this.menuTrigger) return;
+      if (e.target === this.selection) {
+        const { x, y } = cellAt(e);
+        const hit = this.hitAt(x, y);
+        if (hit && (hit.menuIndex !== undefined || hit.id === this.menuId)) return;
+      }
+      this.closeMenu();
+    };
+    document.addEventListener('pointerdown', this.onOutside, true);
+    this.onKey = (e) => {
+      if (e.key === 'Escape' && this.menu) {
+        e.preventDefault();
+        this.closeMenu(true);
+      }
+    };
+    this.element.addEventListener('keydown', this.onKey);
+    this.fontReady = this.styleReady
+      .then(() => document.fonts?.load(`${this.fontSize}px "PT Mono"`))
+      .then(() => {
+        if (!this.disposed) this.paint();
+      });
+  }
+
+  displayText(item) {
+    const held = !item.disabled && (this.pressed?.id === item.id || (item.type === 'menu' && this.menuId === item.id));
+    if (held && item.heldText !== undefined) return item.heldText;
+    if (item.type === 'menu') {
+      const label = buttonText(item.text ?? '', false, true).slice(1, -1);
+      if (item.id === this.menuId) return '╭ ' + label + '  ';
+      return item.compact ? '(' + label + ')' : ' (' + label + ') ';
     }
+    return buttonText(item.text ?? '', held);
   }
-  /** A native vertical viewport containing an independent selectable cell surface. */
-  reconcileScroll(item){
-    let entry=this.nodes.get(item.id);
-    if(entry&&!entry.view){entry.el.remove();this.nodes.delete(item.id);entry=null;}
-    const children=item.items??[];
-    const rows=Math.max(item.height,item.contentRows??0,...children.map(i=>i.y+(i.height??1)+(i.type==='menu'?(i.options?.length??0):0)));
-    const columns=item.width-1; // Reserve one cell for the character scrollbar.
-    if(!entry){
-      const el=document.createElement('div');el.className='fm-scroll';el.dataset.fmId=item.id;el.tabIndex=0;el.setAttribute('role','region');
-      const view=new FrameMono({columns,rows,cellWidth:this.cellWidth,cellHeight:this.cellHeight,fontSize:this.fontSize,fontFamily:this.fontFamily,palette:this.palette,label:item.label??item.id}).mount(el);
-      view.scrollHost=el;entry={el,view,item};this.nodes.set(item.id,entry);this.layer.append(el);this.createScrollbar(entry);
-      el.addEventListener('wheel',e=>{
-        if(e.ctrlKey||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;
-        if(el.scrollHeight<=el.clientHeight)return;
-        e.preventDefault();e.stopPropagation();
-        const delta=e.deltaMode===1?e.deltaY*this.cellHeight:e.deltaMode===2?e.deltaY*el.clientHeight:e.deltaY;
-        el.scrollTop+=Math.sign(delta)*Math.max(1,Math.round(Math.abs(delta)/this.cellHeight))*this.cellHeight;
-      },{passive:false});
-      el.addEventListener('scroll',()=>{view.hovered=null;view.menuHover=null;view.paint();this.updateScrollbar(entry);});
-      el.addEventListener('scrollend',()=>{el.scrollTop=Math.round(el.scrollTop/this.cellHeight)*this.cellHeight;});
-    }
-    entry.item=item;const {el,view}=entry;
-    Object.assign(el.style,{left:item.x*this.cellWidth+'px',top:item.y*this.cellHeight+'px',width:columns*this.cellWidth+'px',height:item.height*this.cellHeight+'px'});
-    el.setAttribute('aria-label',item.label??item.id);
-    if(view.columns!==columns||view.rows!==rows){view.grid=new Grid(columns,rows);view.columns=columns;view.rows=rows;view.resize();}
-    view.render(children);this.updateScrollbar(entry);
-    const index=this.items.indexOf(item),next=this.layer.children[index];if(next!==el)this.layer.insertBefore(el,next??null);
+
+  actionOffset(item) {
+    return item.type === 'menu' && !item.compact && item.id !== this.menuId ? 1 : 0;
   }
-  scrollbarMetrics(entry){
-    const height=entry.item.height,max=Math.max(0,entry.el.scrollHeight-entry.el.clientHeight);
-    const length=max?Math.max(1,Math.floor(height*entry.el.clientHeight/entry.el.scrollHeight)):height;
-    const travel=height-length,start=max?Math.round(entry.el.scrollTop/max*travel):0;
-    return {height,max,length,travel,start};
+
+  actionWidth(item) {
+    const text = fitText(
+      this.displayText(item),
+      item.width ?? Math.max(1, textWidth(this.displayText(item))),
+      item.ellipsis ?? true
+    );
+    return item.fullHitWidth && item.width ? item.width : textWidth(text.trimEnd());
   }
-  createScrollbar(entry){
-    const rail=document.createElement('div');entry.rail=rail;rail.className='fm-scrollbar';rail.tabIndex=0;
-    rail.setAttribute('role','scrollbar');rail.setAttribute('aria-orientation','vertical');rail.setAttribute('aria-valuemin','0');
-    entry.el.id='fm-scroll-'+crypto.randomUUID();rail.setAttribute('aria-controls',entry.el.id);this.layer.append(rail);
-    const rowAt=e=>{const r=rail.getBoundingClientRect();return (e.clientY-r.top)/r.height*entry.item.height;};
-    const set=top=>{entry.el.scrollTop=Math.round(top/this.cellHeight)*this.cellHeight;this.updateScrollbar(entry);};
-    rail.addEventListener('pointerenter',()=>{entry.railHover=true;this.paint();});
-    rail.addEventListener('pointerleave',()=>{entry.railHover=false;this.paint();});
-    rail.addEventListener('pointerdown',e=>{
-      if(e.button!==0)return;e.preventDefault();rail.focus({preventScroll:true});const m=this.scrollbarMetrics(entry),row=rowAt(e);
-      if(row>=m.start&&row<m.start+m.length){entry.drag={row,top:entry.el.scrollTop,pointer:e.pointerId};if(e.isTrusted)rail.setPointerCapture(e.pointerId);}
-      else set(entry.el.scrollTop+(row<m.start?-1:1)*entry.el.clientHeight);
+
+  marqueeAt(x, y) {
+    return [...this.items].reverse().find((i) => {
+      if (!i.marquee || !i.width) return false;
+      const txt = String(i.text ?? '');
+      if (textWidth(txt) <= i.width) return false;
+      return x >= i.x && x < i.x + i.width && y >= i.y && y < i.y + (i.height ?? 1);
+    }) || null;
+  }
+
+  setMarqueeTarget(item) {
+    const nextId = item?.id ?? null;
+    if (nextId === this.marqueeId) return;
+    clearInterval(this.marqueeTimer);
+    this.marqueeTimer = null;
+    this.marqueeId = nextId;
+    this.marqueeOffset = 0;
+    this.marqueeDir = 1;
+    this.marqueePause = 4;
+    if (!item) {
       this.paint();
-    });
-    rail.addEventListener('pointermove',e=>{if(!entry.drag)return;const m=this.scrollbarMetrics(entry);if(m.travel)set(entry.drag.top+(rowAt(e)-entry.drag.row)/m.travel*m.max);});
-    const release=()=>{entry.drag=null;this.paint();};
-    rail.addEventListener('pointerup',release);rail.addEventListener('pointercancel',release);rail.addEventListener('lostpointercapture',release);
-    rail.addEventListener('keydown',e=>{
-      const m=this.scrollbarMetrics(entry),step={ArrowUp:-this.cellHeight,ArrowDown:this.cellHeight,PageUp:-entry.el.clientHeight,PageDown:entry.el.clientHeight};
-      if(e.key in step){e.preventDefault();set(entry.el.scrollTop+step[e.key]);}
-      else if(e.key==='Home'||e.key==='End'){e.preventDefault();set(e.key==='Home'?0:m.max);}
-    });
-    rail.addEventListener('wheel',e=>{if(e.ctrlKey)return;e.preventDefault();e.stopPropagation();const delta=e.deltaMode===1?e.deltaY*this.cellHeight:e.deltaMode===2?e.deltaY*entry.el.clientHeight:e.deltaY;set(entry.el.scrollTop+delta);},{passive:false});
+      return;
+    }
+    const maxShift = Math.max(0, glyphs(String(item.text ?? '')).length - (item.width ?? 1));
+    if (maxShift <= 0) return;
+    this.marqueeTimer = setInterval(() => {
+      if (this.disposed || this.marqueeId !== nextId) {
+        clearInterval(this.marqueeTimer);
+        this.marqueeTimer = null;
+        return;
+      }
+      if (this.marqueePause > 0) {
+        this.marqueePause--;
+        return;
+      }
+      this.marqueeOffset += this.marqueeDir;
+      if (this.marqueeOffset >= maxShift) {
+        this.marqueeOffset = maxShift;
+        this.marqueeDir = -1;
+        this.marqueePause = 7;
+      } else if (this.marqueeOffset <= 0) {
+        this.marqueeOffset = 0;
+        this.marqueeDir = 1;
+        this.marqueePause = 6;
+      }
+      this.paint();
+    }, 115);
   }
-  updateScrollbar(entry){
-    const {rail,item}=entry,m=this.scrollbarMetrics(entry);
-    Object.assign(rail.style,{left:(item.x+item.width-1)*this.cellWidth+'px',top:item.y*this.cellHeight+'px',width:this.cellWidth+'px',height:item.height*this.cellHeight+'px'});
-    rail.hidden=!m.max;rail.setAttribute('aria-label',item.label??'прокрутка');rail.setAttribute('aria-valuemax',String(m.max/this.cellHeight));rail.setAttribute('aria-valuenow',String(Math.round(entry.el.scrollTop/this.cellHeight)));
+
+  hitAt(x, y) {
+    if (this.menuInfo) {
+      const m = this.menuInfo;
+      if (x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + Math.min(m.visibleRows, m.options.length)) {
+        const index = y - m.y + (m.offset ?? 0);
+        const option = m.options[index];
+        if (!option) return null;
+        const width = textWidth(fitText(buttonText(option.text, false, true), m.width - 2).trimEnd());
+        return !option.disabled && x >= m.x + 2 && x < m.x + 2 + width ? { menuIndex: index } : null;
+      }
+    }
+    return [...this.items].reverse().find(
+      (i) =>
+        ['button', 'link', 'menu', 'input', 'textarea'].includes(i.type) &&
+        !i.disabled &&
+        x >= i.x + this.actionOffset(i) &&
+        x < i.x + (i.type === 'input' || i.type === 'textarea' ? i.width : this.actionWidth(i)) &&
+        y >= i.y &&
+        y < i.y + (i.height ?? 1)
+    );
+  }
+
+  syncSelection() {
+    const text = this.grid.cells
+      .map((row) => row.map((c) => (c?.continuation ? '' : c?.glyph ?? ' ')).join(''))
+      .join('\n');
+    if (this.selectionText.data === text) return;
+    const selection = window.getSelection();
+    const inside =
+      selection &&
+      this.selection.contains(selection.anchorNode) &&
+      this.selection.contains(selection.focusNode);
+    const offset = (node, n) => {
+      const range = document.createRange();
+      range.selectNodeContents(this.selection);
+      range.setEnd(node, n);
+      return range.toString().length;
+    };
+    const anchor = inside ? offset(selection.anchorNode, selection.anchorOffset) : 0;
+    const focus = inside ? offset(selection.focusNode, selection.focusOffset) : 0;
+    this.selectionText.data = text;
+    const fragment = document.createDocumentFragment();
+    let pending = '';
+    let special = false;
+    const flush = () => {
+      if (pending) {
+        fragment.append(document.createTextNode(pending));
+        pending = '';
+      }
+    };
+    this.grid.cells.forEach((row, y) => {
+      for (const cell of row) {
+        if (cell?.continuation) continue;
+        const glyph = cell?.glyph ?? ' ';
+        if (cell && glyph !== ' ' && !hasPtMonoGlyph(glyph)) {
+          special = true;
+          flush();
+          const box = document.createElement('span');
+          box.className = 'fm-fallback';
+          box.style.width = cell.width * this.cellWidth + 'px';
+          const ink = document.createElement('span');
+          ink.textContent = glyph;
+          box.append(ink);
+          fragment.append(box);
+        } else {
+          pending += glyph;
+        }
+      }
+      if (y < this.rows - 1) pending += '\n';
+    });
+    flush();
+    this.selection.replaceChildren(special ? fragment : this.selectionText);
+    if (inside) {
+      const locate = (off) => {
+        const walker = document.createTreeWalker(this.selection, NodeFilter.SHOW_TEXT);
+        let node, last;
+        while ((node = walker.nextNode())) {
+          last = node;
+          if (off <= node.length) return [node, off];
+          off -= node.length;
+        }
+        return [last, last?.length ?? 0];
+      };
+      const [a, ao] = locate(Math.min(anchor, text.length));
+      const [f, fo] = locate(Math.min(focus, text.length));
+      if (a && f) selection.setBaseAndExtent(a, ao, f, fo);
+    }
+  }
+
+  getElement() {
+    return this.element;
+  }
+
+  mount(parent) {
+    parent.append(this.element);
+    return this;
+  }
+
+  resizeGrid(columns, rows) {
+    if (this.columns === columns && this.rows === rows) return this;
+    this.columns = columns;
+    this.rows = rows;
+    this.grid = new Grid(columns, rows);
+    this.resize();
+    return this;
+  }
+
+  resize() {
+    const w = this.columns * this.cellWidth;
+    const h = this.rows * this.cellHeight;
+    const dpr = window.devicePixelRatio || 1;
+    this.element.style.width = w + 'px';
+    this.element.style.height = h + 'px';
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+    this.canvas.style.width = w + 'px';
+    this.canvas.style.height = h + 'px';
+    this.dpr = dpr;
     this.paint();
   }
-  getNode(id){
-    if(this.nodes.has(id))return this.nodes.get(id);
-    for(const entry of this.nodes.values()){const found=entry.view?.getNode(id);if(found)return found;}
+
+  setScale(scale) {
+    if (!Number.isFinite(scale) || scale <= 0) throw new RangeError('invalid scale');
+    this.scale = scale;
+    this.element.style.transformOrigin = 'top left';
+    this.element.style.transform = `scale(${scale})`;
+    return this;
   }
-  scrollTo(id,row=0){const entry=this.getNode(id);if(!entry?.view)throw new Error('unknown scroll region');entry.el.scrollTop=Math.max(0,row)*this.cellHeight;this.updateScrollbar(entry);return this;}
-  closeMenus(){this.closeMenu();for(const entry of this.nodes.values())entry.view?.closeMenus();}
-  openMenu(item,trigger){
-    this.closeMenu();this.menuId=item.id;this.menuTrigger=trigger;
-    const menu=document.createElement('div');menu.className='fm-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label',item.label??item.text);
-    const options=item.options??[];
-    const x=item.x,y=item.y+1;
-    const width=Math.max(2,Math.min(this.columns-x,Math.max(2,...options.map(o=>textWidth(buttonText(o.text,false,true))+2))));
-    if(this.scrollHost){
-      const host=this.scrollHost,needed=Math.min(options.length,Math.max(1,Math.floor(host.clientHeight/this.cellHeight)-1));
-      if((y+needed)*this.cellHeight>host.scrollTop+host.clientHeight)host.scrollTop=(y+needed)*this.cellHeight-host.clientHeight;
+
+  render(items) {
+    if (this.disposed) throw new Error('surface is disposed');
+    const ids = new Set();
+    for (const item of items) {
+      if (!item.id || ids.has(item.id)) throw new Error('every item needs a unique id: ' + item.id);
+      ids.add(item.id);
+      if (![item.x, item.y].every(Number.isInteger)) throw new TypeError('coordinates must be integers');
+      if (
+        item.type === 'scroll' &&
+        (!Number.isInteger(item.height) || item.height < 1 || !Number.isInteger(item.width) || item.width < 2)
+      ) {
+        throw new RangeError('scroll regions need width >= 2 and height >= 1');
+      }
+      if (item.width !== undefined && (!Number.isInteger(item.width) || item.width < 1)) {
+        throw new RangeError('invalid item width');
+      }
     }
-    const bottom=this.scrollHost?Math.floor((this.scrollHost.scrollTop+this.scrollHost.clientHeight)/this.cellHeight):this.rows;
-    const visibleRows=Math.max(0,Math.min(this.rows,bottom)-y);
-    Object.assign(menu.style,{left:x*this.cellWidth+'px',top:y*this.cellHeight+'px',width:width*this.cellWidth+'px',maxHeight:visibleRows*this.cellHeight+'px',overflowY:'auto'});
-    options.forEach((option,index)=>{const b=document.createElement('button');b.type='button';b.textContent=option.text;b.setAttribute('role','menuitem');b.disabled=!!option.disabled;
-      b.addEventListener('keydown',e=>{if(!b.disabled&&['Enter',' '].includes(e.key)){this.pressed={menuIndex:index};this.paint();}});
-      b.addEventListener('focus',()=>{if(this.menuInfo){this.menuInfo.offset=Math.max(0,Math.min(index,this.menuInfo.offset??0));if(index>=this.menuInfo.offset+visibleRows)this.menuInfo.offset=index-visibleRows+1;this.paint();}});
-      b.onclick=()=>{const current=this.nodes.get(item.id)?.item.options?.[index];this.closeMenu(true);if(current&&!current.disabled)current.onActivate?.();};menu.append(b);});
-    menu.addEventListener('keydown',e=>{
-      if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;e.preventDefault();
-      const buttons=[...menu.querySelectorAll('button:not(:disabled)')];if(!buttons.length)return;
-      const i=buttons.indexOf(document.activeElement);
-      const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;buttons[next].focus();
+    this.items = items.map((item) => ({ ...item }));
+    if (this.menu) {
+      const current = this.items.find((i) => i.id === this.menuId);
+      const signature = (options) => JSON.stringify((options ?? []).map((o) => [o.text, !!o.disabled]));
+      if (
+        !current ||
+        current.disabled ||
+        current.type !== 'menu' ||
+        signature(current.options) !== signature(this.menuInfo.options)
+      ) {
+        this.closeMenu();
+      }
+    }
+    for (const [id, entry] of this.nodes) {
+      if (!ids.has(id)) {
+        entry.view?.dispose();
+        entry.rail?.remove();
+        entry.scrim?.remove();
+        entry.el.remove();
+        this.nodes.delete(id);
+      }
+    }
+    for (const item of this.items) this.reconcile(item);
+    this.paint();
+    return this;
+  }
+
+  reconcile(item) {
+    if (item.type === 'scroll') {
+      this.reconcileScroll(item);
+      return;
+    }
+    if (item.type === 'overlay') {
+      this.reconcileOverlay(item);
+      return;
+    }
+    if (item.type === 'drag') {
+      this.reconcileDrag(item);
+      return;
+    }
+    if (item.type === 'splitter') {
+      this.reconcileSplitter(item);
+      return;
+    }
+    if (item.type === 'art' || item.type === 'box' || item.type === 'vline' || item.type === 'line') {
+      // Pure canvas-grid primitives don't need individual DOM nodes
+      return;
+    }
+
+    const tag = { button: 'button', menu: 'button', input: 'input', textarea: 'textarea', link: 'a', image: 'img' }[
+      item.type
+    ] || 'span';
+    let entry = this.nodes.get(item.id);
+    if (entry && entry.el.tagName.toLowerCase() !== tag) {
+      entry.view?.dispose();
+      entry.rail?.remove();
+      entry.scrim?.remove();
+      entry.el.remove();
+      this.nodes.delete(item.id);
+      entry = null;
+    }
+    if (!entry) {
+      const el = document.createElement(tag);
+      el.className = 'fm-node' + (tag === 'textarea' ? ' fm-textarea' : '');
+      el.dataset.fmId = item.id;
+      entry = { el, item };
+      this.nodes.set(item.id, entry);
+      this.layer.append(el);
+      el.addEventListener('focus', () => {
+        this.focused = item.id;
+        this.paint();
+      });
+      el.addEventListener('blur', () => {
+        if (this.focused === item.id) this.focused = null;
+        this.paint();
+      });
+      el.addEventListener('pointerenter', () => {
+        this.hovered = item.id;
+        this.paint();
+      });
+      el.addEventListener('pointerleave', () => {
+        if (this.hovered === item.id) this.hovered = null;
+        this.paint();
+      });
+      el.addEventListener('click', (e) => {
+        const current = entry.item;
+        if (current.disabled) return;
+        if (current.type === 'menu') {
+          this.menuId === current.id ? this.closeMenu() : this.openMenu(current, el);
+          return;
+        }
+        current.onActivate?.(e);
+      });
+      el.addEventListener('input', () => {
+        entry.item.value = el.value;
+        entry.item.onInput?.(el.value);
+        if (tag === 'textarea') this.updateTextareaScrollbar(entry);
+        this.paint();
+      });
+      if (tag === 'textarea') {
+        el.addEventListener('scroll', () => {
+          this.updateTextareaScrollbar(entry);
+        });
+        this.createTextareaScrollbar(entry);
+      }
+      el.addEventListener('keydown', (e) => {
+        if (
+          !entry.item.disabled &&
+          ['button', 'link', 'menu'].includes(entry.item.type) &&
+          ['Enter', ' '].includes(e.key)
+        ) {
+          this.pressed = { id: item.id };
+          this.paint();
+        }
+        if (e.key === 'Enter' && entry.item.type === 'input') {
+          e.preventDefault();
+          entry.item.onSubmit?.(el.value);
+        }
+        if (e.key === 'Enter' && !e.shiftKey && entry.item.type === 'textarea') {
+          e.preventDefault();
+          entry.item.onSubmit?.(el.value);
+        }
+        if (e.key === 'ArrowDown' && entry.item.type === 'menu') {
+          e.preventDefault();
+          this.openMenu(entry.item, el);
+        }
+      });
+    }
+    entry.item = item;
+    const el = entry.el;
+    const width = ['button', 'link', 'menu'].includes(item.type)
+      ? this.actionWidth(item)
+      : item.width ?? Math.max(1, textWidth(item.text ?? ''));
+    const height = item.height ?? 1;
+    const textWidthCells = tag === 'textarea' ? Math.max(1, width - 1) : width;
+    Object.assign(el.style, {
+      left: (item.x + this.actionOffset(item)) * this.cellWidth + 'px',
+      top: item.y * this.cellHeight + 'px',
+      width: (textWidthCells - this.actionOffset(item)) * this.cellWidth + 'px',
+      height: height * this.cellHeight + 'px',
     });
-    this.element.append(menu);this.menu=menu;this.menuInfo={x,y,width,options,visibleRows,offset:0};menu.style.background='transparent';menu.style.border='0';for(const b of menu.children){b.style.opacity='0';b.addEventListener('focus',()=>this.paint());b.addEventListener('pointerenter',()=>{this.menuHover=[...menu.children].indexOf(b);this.paint();});b.addEventListener('pointerleave',()=>{this.menuHover=null;this.paint();});}this.paint();trigger.setAttribute('aria-expanded','true');menu.querySelector('button:not(:disabled)')?.focus();
-  }
-  closeMenu(restoreFocus=false){
-    this.menu?.remove();this.menuTrigger?.setAttribute('aria-expanded','false');
-    if(restoreFocus)this.menuTrigger?.focus();
-    this.menu=null;this.menuId=null;this.menuTrigger=null;this.menuInfo=null;this.menuHover=null;this.pressed=null;this.paint();
-  }
-  emboldenButton(x,y,text){
-    for(let column=x;column<x+textWidth(text);column++){
-      const cell=this.grid.cells[y]?.[column];
-      if(cell&&!cell.continuation)cell.embolden=true;
+    if (tag === 'textarea') {
+      this.updateTextareaScrollbar(entry);
+    }
+    el.setAttribute('aria-label', item.label ?? item.text ?? item.id);
+    el.inert = item.x + width <= 0 || item.y + height <= 0 || item.x >= this.columns || item.y >= this.rows;
+
+    if (tag === 'input') {
+      el.type = item.inputType ?? 'text';
+      el.autocomplete = item.autocomplete ?? 'off';
+      if (document.activeElement !== el) el.value = item.value ?? '';
+      el.maxLength = item.maxLength ?? 512;
+      el.disabled = !!item.disabled;
+      if (item.inputMode) el.inputMode = item.inputMode;
+    } else if (tag === 'textarea') {
+      if (document.activeElement !== el) el.value = item.value ?? '';
+      else if (item.value === '' && el.value !== '' && item.forceClear) el.value = '';
+      el.disabled = !!item.disabled;
+    } else if (tag === 'img') {
+      if (el.getAttribute('src') !== item.src) el.src = item.src;
+      el.alt = item.label ?? '';
+      el.style.opacity = '1';
+      el.style.objectFit = 'contain';
+      el.style.imageRendering = item.pixelated ? 'pixelated' : 'auto';
+      el.style.background = item.bg || '#130e20';
+    } else {
+      el.textContent = item.text ?? '';
+      if (tag === 'button') {
+        el.type = 'button';
+        el.disabled = !!item.disabled;
+      }
+      if (tag === 'a') {
+        el.href = item.href;
+        el.rel = 'noopener';
+      }
+      if (item.type === 'menu') {
+        el.setAttribute('aria-haspopup', 'menu');
+        el.setAttribute('aria-expanded', String(this.menuId === item.id));
+      }
     }
   }
-  focus(id){this.getNode(id)?.el.focus();}
-  paint(){
-    if(!this.context || this.disposed)return;
-    const c=this.context,{cellWidth:cw,cellHeight:ch,palette:p}=this;
-    c.setTransform(this.dpr??1,0,0,this.dpr??1,0,0);
-    c.fillStyle=p.background;c.fillRect(0,0,this.columns*cw,this.rows*ch);
-    c.font=`${this.fontSize}px ${this.fontFamily}`;this.selection.style.letterSpacing=(cw-c.measureText(' ').width)+'px';c.textBaseline='middle';this.grid.clear();
-    for(const item of this.items){
-      if(item.type==='scroll'){
-        const entry=this.nodes.get(item.id);if(entry?.rail){const m=this.scrollbarMetrics(entry);if(m.max)for(let row=0;row<item.height;row++){const thumb=row>=m.start&&row<m.start+m.length;this.grid.write(item.x+item.width-1,item.y+row,thumb?'┃':'│',{color:thumb?(entry.railHover||entry.drag?p.positive:p.foreground):p.line});}}
+
+  reconcileSplitter(item) {
+    let entry = this.nodes.get(item.id);
+    if (entry && !entry.isSplitter) {
+      entry.view?.dispose();
+      entry.el.remove();
+      this.nodes.delete(item.id);
+      entry = null;
+    }
+    if (!entry) {
+      const el = document.createElement('div');
+      el.className = 'fm-splitter';
+      el.dataset.fmId = item.id;
+      el.setAttribute('role', 'separator');
+      el.setAttribute('aria-orientation', 'vertical');
+      entry = { el, item, isSplitter: true, hover: false, dragging: false };
+      this.nodes.set(item.id, entry);
+      this.layer.append(el);
+      const colAt = (e) => {
+        const r = this.element.getBoundingClientRect();
+        const scale = r.width / (this.columns * this.cellWidth) || 1;
+        return Math.round((e.clientX - r.left) / scale / this.cellWidth);
+      };
+      el.addEventListener('pointerenter', () => {
+        entry.hover = true;
+        this.paint();
+      });
+      el.addEventListener('pointerleave', () => {
+        entry.hover = false;
+        this.paint();
+      });
+      el.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        entry.dragging = true;
+        if (e.isTrusted) el.setPointerCapture(e.pointerId);
+        this.paint();
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (!entry.dragging) return;
+        entry.item.onDrag?.(colAt(e));
+      });
+      const stop = () => {
+        if (!entry.dragging) return;
+        entry.dragging = false;
+        this.paint();
+      };
+      el.addEventListener('pointerup', stop);
+      el.addEventListener('pointercancel', stop);
+      el.addEventListener('lostpointercapture', stop);
+    }
+    entry.item = item;
+    // Give a comfortable 10px hit area centered on the exact cell column
+    Object.assign(entry.el.style, {
+      left: Math.max(0, item.x * this.cellWidth - 1) + 'px',
+      top: item.y * this.cellHeight + 'px',
+      width: Math.max(10, this.cellWidth + 2) + 'px',
+      height: (item.height ?? 1) * this.cellHeight + 'px',
+    });
+  }
+
+  reconcileDrag(item) {
+    let entry = this.nodes.get(item.id);
+    if (entry && !entry.isDrag) {
+      entry.view?.dispose();
+      entry.el.remove();
+      this.nodes.delete(item.id);
+      entry = null;
+    }
+    if (!entry) {
+      const el = document.createElement('div');
+      el.className = 'fm-drag';
+      el.dataset.fmId = item.id;
+      entry = { el, item, isDrag: true };
+      this.nodes.set(item.id, entry);
+      this.layer.append(el);
+      el.addEventListener('dblclick', () => {
+        entry.item.onDoubleClick?.();
+      });
+    }
+    entry.item = item;
+    Object.assign(entry.el.style, {
+      left: item.x * this.cellWidth + 'px',
+      top: item.y * this.cellHeight + 'px',
+      width: (item.width ?? 1) * this.cellWidth + 'px',
+      height: (item.height ?? 1) * this.cellHeight + 'px',
+    });
+  }
+
+  reconcileOverlay(item) {
+    let entry = this.nodes.get(item.id);
+    if (entry && !entry.isOverlay) {
+      entry.view?.dispose();
+      entry.el.remove();
+      this.nodes.delete(item.id);
+      entry = null;
+    }
+    const cols = item.width;
+    const rows = item.height;
+    if (!entry) {
+      const scrim = document.createElement('div');
+      scrim.className = 'fm-overlay-scrim';
+      scrim.addEventListener('pointerdown', (e) => {
+        if (e.target === scrim) entry.item.onDismiss?.();
+      });
+      const el = document.createElement('div');
+      el.className = 'fm-overlay-box';
+      el.dataset.fmId = item.id;
+      const view = new FrameMono({
+        columns: cols,
+        rows,
+        cellWidth: this.cellWidth,
+        cellHeight: this.cellHeight,
+        fontSize: this.fontSize,
+        fontFamily: this.fontFamily,
+        palette: { ...this.palette, background: item.background || this.palette.background },
+        label: item.label ?? item.id,
+      }).mount(el);
+      entry = { el, view, scrim, item, isOverlay: true };
+      this.nodes.set(item.id, entry);
+      this.element.append(scrim, el);
+    }
+    entry.item = item;
+    const { el, view } = entry;
+    Object.assign(el.style, {
+      left: item.x * this.cellWidth + 'px',
+      top: item.y * this.cellHeight + 'px',
+      width: cols * this.cellWidth + 'px',
+      height: rows * this.cellHeight + 'px',
+    });
+    if (view.columns !== cols || view.rows !== rows) {
+      view.resizeGrid(cols, rows);
+    }
+    view.render(item.items ?? []);
+  }
+
+  reconcileScroll(item) {
+    let entry = this.nodes.get(item.id);
+    if (entry && !entry.view) {
+      entry.el.remove();
+      this.nodes.delete(item.id);
+      entry = null;
+    }
+    const children = item.items ?? [];
+    const rows = Math.max(
+      item.height,
+      item.contentRows ?? 0,
+      ...children.map((i) => i.y + (i.height ?? 1) + (i.type === 'menu' ? i.options?.length ?? 0 : 0))
+    );
+    const columns = item.width - 1;
+    if (!entry) {
+      const el = document.createElement('div');
+      el.className = 'fm-scroll';
+      el.dataset.fmId = item.id;
+      el.tabIndex = 0;
+      el.setAttribute('role', 'region');
+      const view = new FrameMono({
+        columns,
+        rows,
+        cellWidth: this.cellWidth,
+        cellHeight: this.cellHeight,
+        fontSize: this.fontSize,
+        fontFamily: this.fontFamily,
+        palette: this.palette,
+        label: item.label ?? item.id,
+      }).mount(el);
+      view.scrollHost = el;
+      entry = { el, view, item };
+      this.nodes.set(item.id, entry);
+      this.layer.append(el);
+      this.createScrollbar(entry);
+      el.addEventListener(
+        'wheel',
+        (e) => {
+          if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+          if (el.scrollHeight <= el.clientHeight) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const delta =
+            e.deltaMode === 1
+              ? e.deltaY * this.cellHeight
+              : e.deltaMode === 2
+                ? e.deltaY * el.clientHeight
+                : e.deltaY;
+          el.scrollTop +=
+            Math.sign(delta) * Math.max(1, Math.round(Math.abs(delta) / this.cellHeight)) * this.cellHeight;
+        },
+        { passive: false }
+      );
+      el.addEventListener('scroll', () => {
+        view.hovered = null;
+        view.menuHover = null;
+        view.paint();
+        this.updateScrollbar(entry);
+      });
+      el.addEventListener('scrollend', () => {
+        el.scrollTop = Math.round(el.scrollTop / this.cellHeight) * this.cellHeight;
+      });
+    }
+    entry.item = item;
+    const { el, view } = entry;
+    Object.assign(el.style, {
+      left: item.x * this.cellWidth + 'px',
+      top: item.y * this.cellHeight + 'px',
+      width: columns * this.cellWidth + 'px',
+      height: item.height * this.cellHeight + 'px',
+    });
+    el.setAttribute('aria-label', item.label ?? item.id);
+    if (view.columns !== columns || view.rows !== rows) {
+      view.grid = new Grid(columns, rows);
+      view.columns = columns;
+      view.rows = rows;
+      view.resize();
+    }
+    view.render(children);
+    this.updateScrollbar(entry);
+  }
+
+  scrollbarMetrics(entry) {
+    const height = entry.item.height;
+    const max = Math.max(0, entry.el.scrollHeight - entry.el.clientHeight);
+    const length = max ? Math.max(1, Math.floor((height * entry.el.clientHeight) / entry.el.scrollHeight)) : height;
+    const travel = height - length;
+    const start = max ? Math.round((entry.el.scrollTop / max) * travel) : 0;
+    return { height, max, length, travel, start };
+  }
+
+  createTextareaScrollbar(entry) {
+    const rail = document.createElement('div');
+    entry.rail = rail;
+    rail.className = 'fm-scrollbar';
+    rail.setAttribute('aria-hidden', 'true');
+    this.layer.append(rail);
+    const rowAt = (e) => {
+      const r = rail.getBoundingClientRect();
+      return ((e.clientY - r.top) / Math.max(1, r.height)) * (entry.item.height ?? 1);
+    };
+    const set = (top) => {
+      const max = Math.max(0, entry.el.scrollHeight - entry.el.clientHeight);
+      entry.el.scrollTop = Math.max(0, Math.min(max, top));
+      this.updateTextareaScrollbar(entry);
+    };
+    rail.addEventListener('pointerenter', () => { entry.railHover = true; this.paint(); });
+    rail.addEventListener('pointerleave', () => { entry.railHover = false; this.paint(); });
+    rail.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const m = this.scrollbarMetrics(entry);
+      const row = rowAt(e);
+      if (row >= m.start && row < m.start + m.length) {
+        entry.drag = { row, top: entry.el.scrollTop };
+        if (e.isTrusted) rail.setPointerCapture(e.pointerId);
+      } else {
+        set(entry.el.scrollTop + (row < m.start ? -1 : 1) * entry.el.clientHeight);
+      }
+      this.paint();
+    });
+    rail.addEventListener('pointermove', (e) => {
+      if (!entry.drag) return;
+      const m = this.scrollbarMetrics(entry);
+      if (m.travel) set(entry.drag.top + ((rowAt(e) - entry.drag.row) / m.travel) * m.max);
+    });
+    const release = () => { entry.drag = null; this.paint(); };
+    rail.addEventListener('pointerup', release);
+    rail.addEventListener('pointercancel', release);
+    rail.addEventListener('lostpointercapture', release);
+    rail.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.deltaMode === 1 ? e.deltaY * this.cellHeight : e.deltaY;
+      set(entry.el.scrollTop + delta);
+    }, { passive: false });
+  }
+
+  updateTextareaScrollbar(entry) {
+    if (!entry?.rail) return;
+    const { rail, item, el } = entry;
+    const h = item.height ?? 1;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    Object.assign(rail.style, {
+      left: (item.x + item.width - 1) * this.cellWidth + 'px',
+      top: item.y * this.cellHeight + 'px',
+      width: this.cellWidth + 'px',
+      height: h * this.cellHeight + 'px',
+    });
+    rail.hidden = max <= 2;
+    this.paint();
+  }
+
+  createScrollbar(entry) {
+    const rail = document.createElement('div');
+    entry.rail = rail;
+    rail.className = 'fm-scrollbar';
+    rail.tabIndex = 0;
+    rail.setAttribute('role', 'scrollbar');
+    rail.setAttribute('aria-orientation', 'vertical');
+    rail.setAttribute('aria-valuemin', '0');
+    entry.el.id = 'fm-scroll-' + crypto.randomUUID();
+    rail.setAttribute('aria-controls', entry.el.id);
+    this.layer.append(rail);
+    const rowAt = (e) => {
+      const r = rail.getBoundingClientRect();
+      return ((e.clientY - r.top) / r.height) * entry.item.height;
+    };
+    const set = (top) => {
+      entry.el.scrollTop = Math.round(top / this.cellHeight) * this.cellHeight;
+      this.updateScrollbar(entry);
+    };
+    rail.addEventListener('pointerenter', () => {
+      entry.railHover = true;
+      this.paint();
+    });
+    rail.addEventListener('pointerleave', () => {
+      entry.railHover = false;
+      this.paint();
+    });
+    rail.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      rail.focus({ preventScroll: true });
+      const m = this.scrollbarMetrics(entry);
+      const row = rowAt(e);
+      if (row >= m.start && row < m.start + m.length) {
+        entry.drag = { row, top: entry.el.scrollTop, pointer: e.pointerId };
+        if (e.isTrusted) rail.setPointerCapture(e.pointerId);
+      } else {
+        set(entry.el.scrollTop + (row < m.start ? -1 : 1) * entry.el.clientHeight);
+      }
+      this.paint();
+    });
+    rail.addEventListener('pointermove', (e) => {
+      if (!entry.drag) return;
+      const m = this.scrollbarMetrics(entry);
+      if (m.travel) set(entry.drag.top + ((rowAt(e) - entry.drag.row) / m.travel) * m.max);
+    });
+    const release = () => {
+      entry.drag = null;
+      this.paint();
+    };
+    rail.addEventListener('pointerup', release);
+    rail.addEventListener('pointercancel', release);
+    rail.addEventListener('lostpointercapture', release);
+    rail.addEventListener('keydown', (e) => {
+      const m = this.scrollbarMetrics(entry);
+      const step = {
+        ArrowUp: -this.cellHeight,
+        ArrowDown: this.cellHeight,
+        PageUp: -entry.el.clientHeight,
+        PageDown: entry.el.clientHeight,
+      };
+      if (e.key in step) {
+        e.preventDefault();
+        set(entry.el.scrollTop + step[e.key]);
+      } else if (e.key === 'Home' || e.key === 'End') {
+        e.preventDefault();
+        set(e.key === 'Home' ? 0 : m.max);
+      }
+    });
+    rail.addEventListener(
+      'wheel',
+      (e) => {
+        if (e.ctrlKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const delta =
+          e.deltaMode === 1
+            ? e.deltaY * this.cellHeight
+            : e.deltaMode === 2
+              ? e.deltaY * entry.el.clientHeight
+              : e.deltaY;
+        set(entry.el.scrollTop + delta);
+      },
+      { passive: false }
+    );
+  }
+
+  updateScrollbar(entry) {
+    const { rail, item } = entry;
+    const m = this.scrollbarMetrics(entry);
+    Object.assign(rail.style, {
+      left: (item.x + item.width - 1) * this.cellWidth + 'px',
+      top: item.y * this.cellHeight + 'px',
+      width: this.cellWidth + 'px',
+      height: item.height * this.cellHeight + 'px',
+    });
+    rail.hidden = !m.max;
+    rail.setAttribute('aria-label', item.label ?? 'прокрутка');
+    rail.setAttribute('aria-valuemax', String(m.max / this.cellHeight));
+    rail.setAttribute('aria-valuenow', String(Math.round(entry.el.scrollTop / this.cellHeight)));
+    this.paint();
+  }
+
+  getNode(id) {
+    if (this.nodes.has(id)) return this.nodes.get(id);
+    for (const entry of this.nodes.values()) {
+      const found = entry.view?.getNode(id);
+      if (found) return found;
+    }
+  }
+
+  scrollTo(id, row = 0) {
+    const entry = this.getNode(id);
+    if (!entry?.view) return this;
+    entry.el.scrollTop = Math.max(0, row) * this.cellHeight;
+    this.updateScrollbar(entry);
+    return this;
+  }
+
+  scrollToBottom(id) {
+    const entry = this.getNode(id);
+    if (!entry?.view) return this;
+    entry.el.scrollTop = Math.max(0, entry.el.scrollHeight - entry.el.clientHeight);
+    this.updateScrollbar(entry);
+    return this;
+  }
+
+  isNearBottom(id, thresholdRows = 3) {
+    const entry = this.getNode(id);
+    if (!entry?.view) return true;
+    const remaining = entry.el.scrollHeight - entry.el.clientHeight - entry.el.scrollTop;
+    return remaining <= thresholdRows * this.cellHeight;
+  }
+
+  closeMenus() {
+    this.closeMenu();
+    for (const entry of this.nodes.values()) entry.view?.closeMenus();
+  }
+
+  openMenu(item, trigger) {
+    for (const v of [...ACTIVE_MENU_VIEWS]) {
+      if (v !== this) v.closeMenu();
+    }
+    this.closeMenu();
+    this.menuId = item.id;
+    this.menuTrigger = trigger;
+    const menu = document.createElement('div');
+    menu.className = 'fm-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', item.label ?? item.text);
+    const options = item.options ?? [];
+    const desiredW = Math.max(2, ...options.map((o) => textWidth(buttonText(o.text, false, true)) + 2));
+    const y = item.y + 1;
+    const maxVisible = Math.max(1, Math.min(options.length, Math.min(14, this.rows - y)));
+    const visibleRows = this.scrollHost
+      ? Math.max(1, Math.min(options.length, Math.min(14, this.rows - y)))
+      : maxVisible;
+    if (this.scrollHost) {
+      const neededBottom = (y + visibleRows) * this.cellHeight;
+      const viewBottom = this.scrollHost.scrollTop + this.scrollHost.clientHeight;
+      if (neededBottom > viewBottom) {
+        this.scrollHost.scrollTop = Math.max(0, neededBottom - this.scrollHost.clientHeight);
+      }
+    }
+    const needsScroll = options.length > visibleRows;
+    const totalW = Math.min(this.columns, desiredW + (needsScroll ? 1 : 0));
+    const listW = Math.max(2, totalW - (needsScroll ? 1 : 0));
+    const x = Math.max(0, Math.min(item.x, this.columns - totalW));
+
+    Object.assign(menu.style, {
+      left: x * this.cellWidth + 'px',
+      top: y * this.cellHeight + 'px',
+      width: totalW * this.cellWidth + 'px',
+      height: visibleRows * this.cellHeight + 'px',
+    });
+
+    const listEl = document.createElement('div');
+    listEl.className = 'fm-menu-list';
+    listEl.style.width = listW * this.cellWidth + 'px';
+    listEl.style.height = visibleRows * this.cellHeight + 'px';
+    menu.append(listEl);
+
+    options.forEach((option, index) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const prefix = index === options.length - 1 ? '╰ ' : '├ ';
+      const lbl = fitText(buttonText(option.text, false, true), listW - 2);
+      b.textContent = prefix + lbl;
+      b.setAttribute('role', 'menuitem');
+      b.disabled = !!option.disabled;
+      b.addEventListener('keydown', (e) => {
+        if (!b.disabled && ['Enter', ' '].includes(e.key)) {
+          this.pressed = { menuIndex: index };
+          this.paint();
+        }
+      });
+      b.onclick = () => {
+        const current = this.nodes.get(item.id)?.item.options?.[index];
+        this.closeMenu(true);
+        if (current && !current.disabled) current.onActivate?.();
+      };
+      listEl.append(b);
+    });
+
+    if (needsScroll) {
+      const rail = document.createElement('div');
+      rail.className = 'fm-menu-rail';
+      rail.style.width = this.cellWidth + 'px';
+      rail.style.height = visibleRows * this.cellHeight + 'px';
+      let railHover = false;
+      let drag = null;
+      const paintMenuRail = () => {
+        const max = Math.max(1, listEl.scrollHeight - listEl.clientHeight);
+        const length = Math.max(1, Math.floor((visibleRows * listEl.clientHeight) / Math.max(1, listEl.scrollHeight)));
+        const travel = Math.max(0, visibleRows - length);
+        const start = travel ? Math.round((listEl.scrollTop / max) * travel) : 0;
+        const nodes = [];
+        for (let r = 0; r < visibleRows; r++) {
+          const sp = document.createElement('span');
+          const thumb = r >= start && r < start + length;
+          sp.textContent = thumb ? '┃' : '│';
+          sp.style.color = thumb ? (railHover || drag ? this.palette.positive : this.palette.foreground) : this.palette.line;
+          nodes.push(sp);
+        }
+        rail.replaceChildren(...nodes);
+      };
+      const rowAt = (e) => {
+        const rc = rail.getBoundingClientRect();
+        return ((e.clientY - rc.top) / Math.max(1, rc.height)) * visibleRows;
+      };
+      const setTop = (top) => {
+        const max = Math.max(0, listEl.scrollHeight - listEl.clientHeight);
+        const snapped = Math.round(top / this.cellHeight) * this.cellHeight;
+        listEl.scrollTop = Math.max(0, Math.min(max, snapped));
+        paintMenuRail();
+      };
+      listEl.addEventListener('scroll', paintMenuRail);
+      listEl.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const delta = e.deltaMode === 1 ? e.deltaY * this.cellHeight : e.deltaY;
+        setTop(listEl.scrollTop + Math.sign(delta) * Math.max(1, Math.round(Math.abs(delta) / this.cellHeight)) * this.cellHeight);
+      }, { passive: false });
+      rail.addEventListener('pointerenter', () => { railHover = true; paintMenuRail(); });
+      rail.addEventListener('pointerleave', () => { railHover = false; paintMenuRail(); });
+      rail.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const max = Math.max(1, listEl.scrollHeight - listEl.clientHeight);
+        const length = Math.max(1, Math.floor((visibleRows * listEl.clientHeight) / Math.max(1, listEl.scrollHeight)));
+        const travel = Math.max(0, visibleRows - length);
+        const start = travel ? Math.round((listEl.scrollTop / max) * travel) : 0;
+        const r = rowAt(e);
+        if (r >= start && r < start + length) {
+          drag = { r, top: listEl.scrollTop };
+          if (e.isTrusted) rail.setPointerCapture(e.pointerId);
+        } else {
+          setTop(listEl.scrollTop + (r < start ? -1 : 1) * listEl.clientHeight);
+        }
+        paintMenuRail();
+      });
+      rail.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        const max = Math.max(1, listEl.scrollHeight - listEl.clientHeight);
+        const length = Math.max(1, Math.floor((visibleRows * listEl.clientHeight) / Math.max(1, listEl.scrollHeight)));
+        const travel = Math.max(0, visibleRows - length);
+        if (travel) setTop(drag.top + ((rowAt(e) - drag.r) / travel) * max);
+      });
+      const release = () => { drag = null; paintMenuRail(); };
+      rail.addEventListener('pointerup', release);
+      rail.addEventListener('pointercancel', release);
+      rail.addEventListener('lostpointercapture', release);
+      menu.append(rail);
+      requestAnimationFrame(paintMenuRail);
+    }
+
+    menu.addEventListener('keydown', (e) => {
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      const buttons = [...listEl.querySelectorAll('button:not(:disabled)')];
+      if (!buttons.length) return;
+      const i = buttons.indexOf(document.activeElement);
+      const next =
+        e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? buttons.length - 1
+            : (i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next].focus();
+    });
+    this.element.append(menu);
+    this.menu = menu;
+    this.menuInfo = { x, y, width: totalW, options, visibleRows, offset: 0 };
+    ACTIVE_MENU_VIEWS.add(this);
+    this.paint();
+    trigger.setAttribute('aria-expanded', 'true');
+    listEl.querySelector('button:not(:disabled)')?.focus();
+  }
+
+  closeMenu(restoreFocus = false) {
+    ACTIVE_MENU_VIEWS.delete(this);
+    this.menu?.remove();
+    this.menuTrigger?.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) this.menuTrigger?.focus();
+    this.menu = null;
+    this.menuId = null;
+    this.menuTrigger = null;
+    this.menuInfo = null;
+    this.menuHover = null;
+    this.pressed = null;
+    this.paint();
+  }
+
+  emboldenButton(x, y, text) {
+    for (let column = x; column < x + textWidth(text); column++) {
+      const cell = this.grid.cells[y]?.[column];
+      if (cell && !cell.continuation) cell.embolden = true;
+    }
+  }
+
+  focus(id) {
+    this.getNode(id)?.el.focus();
+  }
+
+  layoutCells() {
+    const p = this.palette;
+    this.grid.clear();
+    this.inputUnderlines = [];
+
+    for (const item of this.items) {
+      if (item.type === 'overlay' || item.type === 'drag') continue;
+      if (item.type === 'scroll') {
+        const entry = this.nodes.get(item.id);
+        if (entry?.rail) {
+          const m = this.scrollbarMetrics(entry);
+          if (m.max) {
+            for (let row = 0; row < item.height; row++) {
+              const thumb = row >= m.start && row < m.start + m.length;
+              this.grid.write(item.x + item.width - 1, item.y + row, thumb ? '┃' : '│', {
+                color: thumb ? (entry.railHover || entry.drag ? p.positive : p.foreground) : p.line,
+              });
+            }
+          }
+        }
         continue;
       }
-      const width=item.width??Math.max(1,textWidth(['button','link','menu'].includes(item.type)?this.displayText(item):item.text??''));
-      const active=item.id===this.hovered||item.type==='menu'&&item.id===this.menuId;
-      const color=item.disabled?p.foreground:active&&['button','link','menu','input'].includes(item.type)?(item.intent==='danger'?p.negative:p.positive):item.color??p.foreground;
-      if(item.type==='line'){this.grid.write(item.x,item.y,'─'.repeat(Math.min(width,this.columns)),{color:p.line});continue;}
-      if(item.type==='image')continue;
-      if(item.type==='input'&&document.activeElement===this.nodes.get(item.id)?.el)continue;
-      const value=item.type==='input'?(this.nodes.get(item.id)?.el.value||item.placeholder||''):item.text??'';
-      const held=!item.disabled&&(this.pressed?.id===item.id||item.type==='menu'&&this.menuId===item.id);
-      const text=item.inputType==='password'?'•'.repeat(glyphs(value).length):['button','link','menu'].includes(item.type)?this.displayText(item):value;
-      const lines=item.wrap?wrapText(text,width).slice(0,item.height??1):[fitText(text,width,item.ellipsis??true)];
-      lines.forEach((line,i)=>{
-        this.grid.write(item.x,item.y+i,line,{color,alpha:item.disabled ? 0.4 : 1});
-        if(held&&['button','menu','link'].includes(item.type))this.emboldenButton(item.x,item.y+i,line);
-        if(item.type==='menu'&&item.id===this.menuId&&i===0){
-          const corner=this.grid.cells[item.y]?.[item.x];
-          if(corner){corner.color=p.foreground;corner.embolden=false;}
-        }
-      });
-      if(item.type==='input'){c.fillStyle=p.line;c.fillRect(item.x*cw,(item.y+1)*ch-1,width*cw,1);}
-    }
-    if(this.menuInfo){
-      const {x,y,width,options,visibleRows,offset=0}=this.menuInfo;
-      options.slice(offset,offset+visibleRows).forEach((option,row)=>{
-        const i=row+offset,active=this.menuHover===i;
-        const held=!option.disabled&&this.pressed?.menuIndex===i;
-        const color=option.disabled?p.foreground:active?(option.intent==='danger'?p.negative:p.positive):p.foreground;
-        this.grid.write(x,y+row,' '.repeat(width),{color:p.foreground});
-        this.grid.write(x,y+row,i===options.length-1?'╰ ':'├ ',{color:p.foreground});
-        const label=fitText(buttonText(option.text,held,true),width-2);
-        this.grid.write(x+2,y+row,label,{color,alpha:option.disabled?0.4:1});
-        if(held)this.emboldenButton(x+2,y+row,label);
-      });
-    }
-    for(let y=0;y<this.rows;y++)for(let x=0;x<this.columns;x++){
-      const cell=this.grid.cells[y][x];if(!cell||cell.continuation)continue;
-      c.save();c.fillStyle=cell.color??p.foreground;c.globalAlpha=cell.alpha??1;
-      if(!hasPtMonoGlyph(cell.glyph)){
-        c.textAlign='center';c.fillText(cell.glyph,(x+cell.width/2)*cw,(y+.5)*ch);
-        if(cell.embolden){c.strokeStyle=cell.color??p.foreground;c.lineWidth=0.6;c.lineJoin='round';c.strokeText(cell.glyph,(x+cell.width/2)*cw,(y+.5)*ch);}
-      }else{
-        c.beginPath();c.rect(x*cw,y*ch,cell.width*cw,ch);c.clip();
-        c.fillText(cell.glyph,x*cw,(y+.5)*ch,cell.width*cw);
-        if(cell.embolden){
-          c.strokeStyle=cell.color??p.foreground;c.lineWidth=0.6;c.lineJoin='round';
-          c.strokeText(cell.glyph,x*cw,(y+.5)*ch,cell.width*cw);
-        }
+      if (item.type === 'line') {
+        const w = item.width ?? this.columns - item.x;
+        this.grid.write(item.x, item.y, (item.char || '─').repeat(Math.max(0, Math.min(w, this.columns - item.x))), {
+          color: item.color ?? p.line,
+        });
+        continue;
       }
-      c.restore();
+      if (item.type === 'vline') {
+        const h = item.height ?? this.rows - item.y;
+        const ch = item.char || '│';
+        for (let i = 0; i < h; i++) {
+          this.grid.write(item.x, item.y + i, ch, { color: item.color ?? p.line });
+        }
+        continue;
+      }
+      if (item.type === 'splitter') {
+        const entry = this.nodes.get(item.id);
+        const hot = entry?.hover || entry?.dragging;
+        const h = item.height ?? this.rows - item.y;
+        const ch = hot ? '┃' : item.char || '┆';
+        const col = hot ? p.positive : item.color ?? p.line;
+        for (let i = 0; i < h; i++) {
+          this.grid.write(item.x, item.y + i, ch, { color: col });
+        }
+        continue;
+      }
+      if (item.type === 'box') {
+        const w = Math.max(2, item.width ?? 10);
+        const h = Math.max(2, item.height ?? 3);
+        const bc = item.color ?? p.line;
+        const tl = item.sharp ? '┌' : '╭';
+        const tr = item.sharp ? '┐' : '╮';
+        const bl = item.sharp ? '└' : '╰';
+        const br = item.sharp ? '┘' : '╯';
+        if (item.bg) this.grid.fillBg(item.x, item.y, w, h, item.bg);
+        const titleStr = item.title ? ' ' + fitText(item.title, Math.max(0, w - 4)) + ' ' : '';
+        const topFill = Math.max(0, w - 2 - textWidth(titleStr));
+        this.grid.write(item.x, item.y, tl + (titleStr ? '─' + titleStr + '─'.repeat(Math.max(0, topFill - 1)) : '─'.repeat(w - 2)) + tr, {
+          color: bc,
+        });
+        if (titleStr) {
+          this.grid.write(item.x + 2, item.y, titleStr, { color: item.titleColor ?? p.positive });
+        }
+        for (let r = 1; r < h - 1; r++) {
+          this.grid.write(item.x, item.y + r, '│', { color: bc });
+          this.grid.write(item.x + w - 1, item.y + r, '│', { color: bc });
+        }
+        if (Array.isArray(item.dividers)) {
+          for (const dr of item.dividers) {
+            if (dr > 0 && dr < h - 1) {
+              this.grid.write(item.x, item.y + dr, '├' + '─'.repeat(w - 2) + '┤', { color: bc });
+            }
+          }
+        }
+        this.grid.write(item.x, item.y + h - 1, bl + '─'.repeat(w - 2) + br, { color: bc });
+        continue;
+      }
+      if (item.type === 'art') {
+        const lines = item.lines ?? [];
+        const maxW = item.width ?? this.columns - item.x;
+        for (let i = 0; i < lines.length; i++) {
+          if (item.height !== undefined && i >= item.height) break;
+          const rowSpec = typeof lines[i] === 'string' ? { text: lines[i] } : lines[i];
+          if (!rowSpec?.text) continue;
+          const txt = fitText(rowSpec.text, maxW, false);
+          const chars = glyphs(txt);
+          let col = item.x;
+          for (const g of chars) {
+            const w = widthOf(g);
+            if (!w) continue;
+            if (g !== ' ') {
+              const style = {
+                color: rowSpec.color ?? item.color ?? p.foreground,
+                alpha: rowSpec.alpha ?? item.alpha ?? 1,
+                ...(item.inkBg ? { bg: item.inkBg } : {}),
+              };
+              this.grid.write(col, item.y + i, g, style);
+              if (item.inkHalo) {
+                for (let dy = -1; dy <= 1; dy++) {
+                  for (let dx = -1; dx <= 1; dx++) {
+                    if (!dx && !dy) continue;
+                    const ny = item.y + i + dy;
+                    const nx = col + dx;
+                    if (ny >= 0 && ny < this.rows && nx >= 0 && nx < this.columns && !this.grid.cells[ny][nx]) {
+                      this.grid.cells[ny][nx] = { glyph: ' ', width: 1, bg: item.inkHalo };
+                    }
+                  }
+                }
+              }
+            }
+            col += w;
+          }
+        }
+        continue;
+      }
+      if (item.type === 'image') continue;
+
+      const width =
+        item.width ??
+        Math.max(1, textWidth(['button', 'link', 'menu'].includes(item.type) ? this.displayText(item) : item.text ?? ''));
+      const height = item.height ?? 1;
+      if (item.bg) this.grid.fillBg(item.x, item.y, width, height, item.bg);
+
+      const active = item.id === this.hovered || (item.type === 'menu' && item.id === this.menuId);
+      const color = item.disabled
+        ? item.color ?? p.foreground
+        : active && ['button', 'link', 'menu', 'input', 'textarea'].includes(item.type)
+          ? item.intent === 'danger'
+            ? p.negative
+            : p.positive
+          : item.color ?? p.foreground;
+
+      const isFocusedInput =
+        (item.type === 'input' || item.type === 'textarea') &&
+        document.activeElement === this.nodes.get(item.id)?.el;
+
+      if (item.type === 'input' || item.type === 'textarea') {
+        if (!item.noUnderline) {
+          this.inputUnderlines.push({ x: item.x, y: item.y + height - 1, width, active: isFocusedInput });
+        }
+        if (item.type === 'textarea') {
+          const entry = this.nodes.get(item.id);
+          if (entry?.el && entry.el.scrollHeight > entry.el.clientHeight + 2) {
+            const m = this.scrollbarMetrics(entry);
+            for (let row = 0; row < height; row++) {
+              const thumb = row >= m.start && row < m.start + m.length;
+              this.grid.write(item.x + width - 1, item.y + row, thumb ? '┃' : '│', {
+                color: thumb ? (entry.railHover || entry.drag ? p.positive : p.foreground) : p.line,
+              });
+            }
+          }
+        }
+        if (isFocusedInput) continue;
+      }
+
+      const rawVal =
+        item.type === 'input' || item.type === 'textarea'
+          ? this.nodes.get(item.id)?.el.value || item.value || ''
+          : item.text ?? '';
+      const isPlaceholder = (item.type === 'input' || item.type === 'textarea') && !rawVal && !!item.placeholder;
+      const value = isPlaceholder ? item.placeholder : rawVal;
+      const held = !item.disabled && (this.pressed?.id === item.id || (item.type === 'menu' && this.menuId === item.id));
+      const text =
+        item.inputType === 'password'
+          ? '•'.repeat(glyphs(value).length)
+          : ['button', 'link', 'menu'].includes(item.type)
+            ? this.displayText(item)
+            : value;
+      const wrapW = item.type === 'textarea' ? Math.max(1, width - 1) : width;
+      let lines;
+      if (item.wrap || item.type === 'textarea') {
+        lines = wrapWords(text, wrapW).slice(0, height);
+      } else if (item.marquee && item.id === this.marqueeId && this.marqueeOffset > 0) {
+        const gs = glyphs(String(text));
+        const sliced = gs.slice(this.marqueeOffset).join('');
+        lines = [fitText(sliced, width, false)];
+      } else {
+        lines = [fitText(text, width, item.ellipsis ?? true)];
+      }
+      lines.forEach((line, i) => {
+        this.grid.write(item.x, item.y + i, line, {
+          color: isPlaceholder ? item.placeholderColor ?? '#866e98' : color,
+          alpha: item.disabled ? 0.42 : 1,
+          bg: item.bg,
+        });
+        if (held && ['button', 'menu', 'link'].includes(item.type)) this.emboldenButton(item.x, item.y + i, line);
+        if (item.type === 'menu' && item.id === this.menuId && i === 0) {
+          const corner = this.grid.cells[item.y]?.[item.x];
+          if (corner) {
+            corner.color = p.foreground;
+            corner.embolden = false;
+          }
+        }
+      });
     }
+
+    if (this.menuInfo) {
+      const { x, y, width, options, visibleRows, offset = 0 } = this.menuInfo;
+      options.slice(offset, offset + visibleRows).forEach((option, row) => {
+        const i = row + offset;
+        const active = this.menuHover === i;
+        const held = !option.disabled && this.pressed?.menuIndex === i;
+        const color = option.disabled
+          ? p.foreground
+          : active
+            ? option.intent === 'danger'
+              ? p.negative
+              : p.positive
+            : p.foreground;
+        const menuBg = p.menuBackground || p.background;
+        this.grid.fillBg(x, y + row, width, 1, menuBg);
+        this.grid.write(x, y + row, ' '.repeat(width), { color: p.foreground, bg: menuBg });
+        this.grid.write(x, y + row, i === options.length - 1 ? '╰ ' : '├ ', { color: p.foreground, bg: menuBg });
+        const label = fitText(buttonText(option.text, held, true), width - 2);
+        this.grid.write(x + 2, y + row, label, { color, alpha: option.disabled ? 0.4 : 1, bg: menuBg });
+        if (held) this.emboldenButton(x + 2, y + row, label);
+      });
+    }
+
     this.syncSelection();
   }
-  /** Draw the current text layer into a parent canvas. DOM controls remain on element. */
-  drawTo(context,x=0,y=0,width=this.columns*this.cellWidth,height=this.rows*this.cellHeight){
-    context.drawImage(this.canvas,x,y,width,height);
-    const sx=width/(this.columns*this.cellWidth),sy=height/(this.rows*this.cellHeight);
-    for(const {item,el,view} of this.nodes.values())if(view){
-      context.save();context.beginPath();context.rect(x+item.x*this.cellWidth*sx,y+item.y*this.cellHeight*sy,item.width*this.cellWidth*sx,item.height*this.cellHeight*sy);context.clip();
-      view.drawTo(context,x+item.x*this.cellWidth*sx,y+(item.y*this.cellHeight-el.scrollTop)*sy,view.columns*this.cellWidth*sx,view.rows*this.cellHeight*sy);context.restore();
+
+  paintCanvas() {
+    if (!this.context || this.disposed) return;
+    const c = this.context;
+    const { cellWidth: cw, cellHeight: ch, palette: p } = this;
+    c.setTransform(this.dpr ?? 1, 0, 0, this.dpr ?? 1, 0, 0);
+    c.fillStyle = p.background;
+    c.fillRect(0, 0, this.columns * cw, this.rows * ch);
+    c.font = `${this.fontSize}px ${this.fontFamily}`;
+    this.selection.style.letterSpacing = cw - c.measureText(' ').width + 'px';
+    c.textBaseline = 'middle';
+
+    if (typeof this.onBeforeCells === 'function') {
+      c.save();
+      this.onBeforeCells(c, this);
+      c.restore();
+      c.font = `${this.fontSize}px ${this.fontFamily}`;
+      c.textBaseline = 'middle';
+    }
+
+    for (let y = 0; y < this.rows; y++) {
+      for (let x = 0; x < this.columns; x++) {
+        const cell = this.grid.cells[y][x];
+        if (!cell || cell.continuation) continue;
+        if (cell.bg) {
+          c.fillStyle = cell.bg;
+          c.fillRect(x * cw, y * ch, cell.width * cw, ch);
+        }
+        if (!cell.glyph || cell.glyph === ' ') continue;
+        c.save();
+        c.fillStyle = cell.color ?? p.foreground;
+        c.globalAlpha = cell.alpha ?? 1;
+        if (!hasPtMonoGlyph(cell.glyph)) {
+          c.textAlign = 'center';
+          c.fillText(cell.glyph, (x + cell.width / 2) * cw, (y + 0.5) * ch);
+          if (cell.embolden) {
+            c.strokeStyle = cell.color ?? p.foreground;
+            c.lineWidth = 0.6;
+            c.lineJoin = 'round';
+            c.strokeText(cell.glyph, (x + cell.width / 2) * cw, (y + 0.5) * ch);
+          }
+        } else {
+          c.beginPath();
+          c.rect(x * cw, y * ch, cell.width * cw, ch);
+          c.clip();
+          c.fillText(cell.glyph, x * cw, (y + 0.5) * ch, cell.width * cw);
+          if (cell.embolden) {
+            c.strokeStyle = cell.color ?? p.foreground;
+            c.lineWidth = 0.6;
+            c.lineJoin = 'round';
+            c.strokeText(cell.glyph, x * cw, (y + 0.5) * ch, cell.width * cw);
+          }
+        }
+        c.restore();
+      }
+    }
+
+    for (const u of this.inputUnderlines) {
+      c.fillStyle = u.active ? p.positive : p.line;
+      c.fillRect(u.x * cw, (u.y + 1) * ch - 1, u.width * cw, 1);
     }
   }
-  snapshot(){
-    const grid=new Grid(this.columns,this.rows);grid.cells=this.grid.cells.map(row=>row.map(cell=>cell?{...cell}:null));
-    for(const {item,el,view} of this.nodes.values())if(view){
-      const lines=view.snapshot().split('\n'),top=Math.floor(el.scrollTop/this.cellHeight);
-      for(let row=0;row<item.height;row++)grid.write(item.x,item.y+row,fitText((lines[top+row]??'').padEnd(view.columns,' '),view.columns));
+
+  paint() {
+    if (!this.context || this.disposed) return;
+    this.layoutCells();
+    this.paintCanvas();
+  }
+
+  repaint() {
+    this.paintCanvas();
+  }
+
+  drawTo(context, x = 0, y = 0, width = this.columns * this.cellWidth, height = this.rows * this.cellHeight) {
+    context.drawImage(this.canvas, x, y, width, height);
+    const sx = width / (this.columns * this.cellWidth);
+    const sy = height / (this.rows * this.cellHeight);
+    for (const { item, el, view } of this.nodes.values()) {
+      if (view && !item.isOverlay) {
+        context.save();
+        context.beginPath();
+        context.rect(
+          x + item.x * this.cellWidth * sx,
+          y + item.y * this.cellHeight * sy,
+          item.width * this.cellWidth * sx,
+          item.height * this.cellHeight * sy
+        );
+        context.clip();
+        view.drawTo(
+          context,
+          x + item.x * this.cellWidth * sx,
+          y + (item.y * this.cellHeight - el.scrollTop) * sy,
+          view.columns * this.cellWidth * sx,
+          view.rows * this.cellHeight * sy
+        );
+        context.restore();
+      }
+    }
+  }
+
+  snapshot() {
+    const grid = new Grid(this.columns, this.rows);
+    grid.cells = this.grid.cells.map((row) => row.map((cell) => (cell ? { ...cell } : null)));
+    for (const { item, el, view } of this.nodes.values()) {
+      if (view && item.type === 'scroll') {
+        const lines = view.snapshot().split('\n');
+        const top = Math.floor(el.scrollTop / this.cellHeight);
+        for (let row = 0; row < item.height; row++) {
+          grid.write(item.x, item.y + row, fitText((lines[top + row] ?? '').padEnd(view.columns, ' '), view.columns));
+        }
+      }
     }
     return grid.toString();
   }
-  dispose(){for(const entry of this.nodes.values())entry.view?.dispose();this.closeMenu();window.removeEventListener('pointerup',this.releaseHold);window.removeEventListener('pointercancel',this.releaseHold);window.removeEventListener('blur',this.releaseHold);window.removeEventListener('keyup',this.releaseKey);window.removeEventListener('resize',this.onWindowResize);document.removeEventListener('pointerdown',this.onOutside);this.element.removeEventListener('keydown',this.onKey);this.element.remove();this.nodes.clear();this.disposed=true;}
+
+  dispose() {
+    for (const entry of this.nodes.values()) {
+      entry.view?.dispose();
+      entry.scrim?.remove();
+    }
+    clearInterval(this.marqueeTimer);
+    this.marqueeTimer = null;
+    this.closeMenu();
+    window.removeEventListener('pointerup', this.releaseHold);
+    window.removeEventListener('pointercancel', this.releaseHold);
+    window.removeEventListener('blur', this.releaseHold);
+    window.removeEventListener('keyup', this.releaseKey);
+    window.removeEventListener('resize', this.onWindowResize);
+    document.removeEventListener('pointerdown', this.onOutside, true);
+    this.element.removeEventListener('keydown', this.onKey);
+    this.element.remove();
+    this.nodes.clear();
+    this.disposed = true;
+  }
 }

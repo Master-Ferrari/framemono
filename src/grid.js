@@ -1,7 +1,9 @@
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 export const glyphs = text => [...segmenter.segment(String(text))].map(s => s.segment);
-// UI delimiters occupy one cell even when Unicode classifies them as wide.
-const singleCellBrackets = new Set([... '(){}<>«»‹›⟨⟩⟪⟫〈〉《》❨❩❪❫❬❭❮❯❰❱❲❳❴❵⦅⦆⦃⦄⦗⦘⦋⦌┌┐└┘╭╮╰╯╔╗╚╝├┤╠╣┣┫││║║→←←→▸◂▹◃◆◆◇◇■■□□●●［］【】〖〗〔〕⟦⟧「」『』⌈⌉⌊⌋']);
+// UI delimiters & box-drawing glyphs occupy one cell even when Unicode classifies them as wide.
+const singleCellBrackets = new Set([
+  ...'(){}<>«»‹›⟨⟩⟪⟫〈〉《》❨❩❪❫❬❭❮❯❰❱❲❳❴❵⦅⦆⦃⦄⦗⦘⦋⦌┌┐└┘╭╮╰╯╔╗╚╝├┤┬┴┼╠╣┣┫│┃┆║→←↑↓▸◂▹◃▲▼◆◇■□❐●○•♪⑂✎✦×−─━═［］【】〖〗〔〕⟦⟧「」『』⌈⌉⌊⌋'
+]);
 export function widthOf(glyph) {
   if (singleCellBrackets.has(glyph)) return 1;
   const cp = glyph.codePointAt(0);
@@ -36,10 +38,43 @@ export function wrapText(text, width) {
   }
   return lines;
 }
+export function wrapWords(text, width) {
+  if (!Number.isInteger(width) || width < 1) throw new RangeError('width must be positive');
+  const lines = [];
+  for (const rawPara of String(text).split('\n')) {
+    const para = rawPara.replace(/\t/g, '    ');
+    if (!para) { lines.push(''); continue; }
+    const tokens = para.split(/( +)/);
+    let line = '', used = 0;
+    for (const tok of tokens) {
+      if (!tok) continue;
+      const tw = textWidth(tok);
+      if (used + tw <= width) {
+        line += tok;
+        used += tw;
+      } else if (/^ +$/.test(tok)) {
+        if (line) { lines.push(line); line = ''; used = 0; }
+      } else if (tw <= width) {
+        if (line) lines.push(line.trimEnd());
+        line = tok;
+        used = tw;
+      } else {
+        if (line) { lines.push(line.trimEnd()); line = ''; used = 0; }
+        for (const g of glyphs(tok)) {
+          const gw = widthOf(g);
+          if (used + gw > width && line) { lines.push(line); line = ''; used = 0; }
+          if (gw <= width) { line += g; used += gw; }
+        }
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
 export class Grid {
   constructor(columns, rows) {
-    if (![columns, rows].every(n => Number.isInteger(n) && n > 0 && n <= 1000))
-      throw new RangeError('grid dimensions must be integers in 1..1000');
+    if (![columns, rows].every(n => Number.isInteger(n) && n > 0 && n <= 4000))
+      throw new RangeError('grid dimensions must be integers in 1..4000');
     this.columns = columns; this.rows = rows;
     this.clear();
   }
@@ -51,6 +86,19 @@ export class Grid {
     if (row[x]?.width === 2 && x + 1 < this.columns) row[x + 1] = null;
     row[x] = null;
   }
+  fillBg(x, y, width, height, bg) {
+    if (!bg) return this;
+    const x0 = Math.max(0, x), y0 = Math.max(0, y);
+    const x1 = Math.min(this.columns, x + width), y1 = Math.min(this.rows, y + height);
+    for (let r = y0; r < y1; r++) {
+      for (let c = x0; c < x1; c++) {
+        const cur = this.cells[r][c];
+        if (cur) cur.bg = bg;
+        else this.cells[r][c] = { glyph: ' ', width: 1, bg };
+      }
+    }
+    return this;
+  }
   write(x, y, text, style = {}) {
     if (!Number.isInteger(x) || !Number.isInteger(y)) throw new TypeError('coordinates must be integers');
     for (const g of glyphs(String(text))) {
@@ -58,8 +106,9 @@ export class Grid {
       const w = widthOf(g);
       if (!w) continue;
       if (y >= 0 && y < this.rows && x >= 0 && x + w <= this.columns) {
+        const prevBg = this.cells[y][x]?.bg;
         this.erase(x, y); if (w === 2) this.erase(x + 1, y);
-        this.cells[y][x] = { glyph: g, width: w, ...style };
+        this.cells[y][x] = { glyph: g, width: w, ...(prevBg && !style.bg ? { bg: prevBg } : {}), ...style };
         if (w === 2) this.cells[y][x + 1] = { continuation: true };
       }
       x += w;
