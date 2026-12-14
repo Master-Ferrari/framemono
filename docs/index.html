@@ -1,0 +1,860 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FrameMono · справочник интерфейса</title>
+<link rel="stylesheet" href="./framemono/style.css">
+<style>
+  body { margin: 0; }
+  main { margin: 0 auto; width: max-content; }
+  /* Match the sleeping body without disabling the header and border actions. */
+  .fm-pane[data-fm-id="list-window"]:has(.fm-pane-inactive) > .fm > canvas { opacity: .5; }
+  .fm .fm-node:focus-visible:is(button,a) { opacity: 1; color: transparent; outline: 1px dotted var(--fm-light, var(--fm-pos)); outline-offset: -1px; }
+</style>
+<main aria-label="справочник интерфейса"></main>
+<script type="module">
+import { FrameMono, textWidth, wrapWords } from './framemono/index.js';
+import { THEMES, MONO_FONTS, BRAILLE_SPINNER } from './modules/constants.js';
+import { formatBrailleHistogram } from './modules/radio.js';
+import { connectionTokens } from './modules/workspace.js';
+import { actionButton } from './modules/ui-actions.js';
+
+// Разделы описывают правила проекта. Привязки к исходникам вынесены отдельно.
+const chapters = [
+  {
+    id: 'windows', name: 'окна', title: 'одно окно · одна задача',
+    lead: 'почти весь интерфейс живёт в окнах. каждое окно — остров со своей задачей. набор видимых островов определяет, что можно делать одновременно.',
+    hint: 'откройте файлы и вернитесь в диалог. на широком экране обе рамки стоят вплотную.',
+    rule: 'диалог остаётся на экране, пока вы пишете. список файлов нужен время от времени. выделите ему окно, если файл нужно сверять с перепиской. для счётчика рядом с заголовком достаточно нескольких ячеек.',
+    detail: 'ставьте соседние окна вплотную, без пустой строки или колонки между рамками. окно — пластичный конструктор: у него может быть заголовок в рамке, заголовочная строка внутри, либо вообще не быть заголовка, если назначение понятно по содержимому (как в списке диалогов). обычно размер окна задаёт раскладка. когда содержимое растёт, прокручивайте его внутри окна. в рамку обычного окна переносите действие, только если это экономит строку.',
+    source: 'app.js · scroll-sessions, scroll-messages, composer',
+    actual: 'список диалогов помогает выбрать беседу, история даёт контекст, поле ввода позволяет ответить. в примере файлы занимают место рядом с перепиской на широком экране и сменяют её на узком.',
+    code: `// w и h включают обе границы
+{ id: 'chat', type: 'box', x: 0, y: 0,
+  width: w, height: h, color: p.muted }
+// содержимое начинается в x = 1, y = 1`
+  },
+  {
+    id: 'layout', name: 'вёрстка', title: 'от краёв к содержимому',
+    lead: 'считайте размеры в целых ячейках. у окна есть начало x, y и размеры w, h вместе с рамкой. правая грань проходит через x + w − 1, нижняя — через y + h − 1. между соседними окнами нет пустой колонки или строки.',
+    hint: 'измените ширину и высоту. следите за кнопкой обновления справа и подписью внизу. попробуйте изменить размер самого окна браузера.',
+    rule: 'чтобы прижать кнопку к правой грани изнутри, вычтите из x + w одну ячейку рамки и ширину кнопки со скобками. для подписи над нижней гранью возьмите y + h − 2. оставшееся место отдайте списку.',
+    detail: 'сначала зарезервируйте края. если полная кнопка уже не помещается, возьмите её короткий вариант. если места всё равно мало, перенесите действие или перестройте окна в колонку. в самом справочнике при ширине меньше 92 ячеек оглавление переезжает наверх.',
+    source: 'app.js · computeGridSize, reflowGridNow  /  framemono/index.js · resizeGrid',
+    actual: 'при изменении размера Amadeus пересчитывает число колонок и строк по размеру ячейки. resizeGrid меняет сетку. приложение заново вычисляет координаты и вызывает render с прежними id, сохраняя состояние элементов.',
+    code: `const cols = Math.floor(widthPx / cellWidth)
+const rows = Math.floor(heightPx / cellHeight)
+view.resizeGrid(cols, rows, true)
+const right = x + w - 1
+const buttonX = right - textWidth(button.text)
+const footerY = y + h - 2
+// соседняя рамка начинается сразу за этой
+const nextX = x + w
+const nextY = y + h
+view.render(layout(cols, rows))`
+  },
+  {
+    id: 'split', name: 'разделители', title: 'два окна · одна подвижная линия',
+    lead: 'подвижный разделитель ставьте только между окнами. у каждого окна своя замкнутая рамка. между рамками выделите одну колонку для вертикальной линии или одну строку для горизонтальной. внутри окна линии всегда неподвижны.',
+    hint: 'потяните пунктир. дважды нажмите на линию, чтобы поменять окна местами. переключите расположение и попробуйте снова.',
+    rule: 'вертикальная линия ┆ движется по оси x, горизонтальная ┄ — по оси y. оба пунктира рисуются векторно. при наведении или захвате они становятся сплошными ┃ и ━. курсор тянет линию за точку захвата, а итоговая позиция округляется до ячейки.',
+    detail: 'вычтите одну ячейку под разделитель. с каждого конца оставьте по одной пустой ячейке у скруглённых углов. так же ограничьте область захвата. ограничьте движение минимальным размером обоих окон. храните долю первой области, чтобы при изменении сетки восстановить пропорции. в примере минимум — 12 колонок или 3 строки.',
+    source: 'modules/pane-layout.js · moveDivider, swapAcrossDivider  /  app.js · pane-divider',
+    actual: 'Amadeus сохраняет пропорции рабочих окон. при обмене фокус следует за активным окном. у боковой панели другое правило — если увести её разделитель левее колонки 15, панель сворачивается.',
+    code: `const space = w - 1
+const left = Math.max(min, Math.min(space - min,
+  Math.round(space * ratio)))
+const lineX = x + left
+const rightX = lineX + 1
+const rightWidth = space - left
+// onDrag получает координату в сетке
+function move(col) {
+  const n = Math.max(min, Math.min(space - min, col - x))
+  ratio = n / space
+  draw()
+}`
+  },
+  {
+    id: 'footer', name: 'шапка и футер', title: 'две строки на всё приложение',
+    lead: 'над окнами и под ними можно оставить по одной строке для всего приложения. шапка и футер занимают строго по одной строке каждый, даже на узком экране. у отдельного окна может быть своя шапка внутри рамки.',
+    hint: 'в учебном приложении нажмите «отключить», затем сразу смените тему. проследите, что вернётся в футер через 3,6 секунды. подключение условное.',
+    rule: 'в шапке укажите название проекта и версию. при необходимости добавьте управление приложением. в футере разместите статусы и кнопки системных настроек, например звука и темы. сначала отведите место под кнопки. длинный текст сократите до оставшейся ширины.',
+    detail: 'уведомление на время занимает место обычного статуса. новое событие заменяет предыдущее и запускает отсчёт заново. затем покажите текущее состояние. кнопки остаются на месте, окна не сдвигаются.',
+    source: 'app.js · showNotice, statusY, st-status  /  modules/workspace.js · connectionTokens',
+    actual: 'слева ● означает связь, ○ — отключение, ? — неизвестное состояние. справа доступны звук и настройки. showNotice выводит сообщение с ✦ на 3,6 секунды по умолчанию. если диалог подключения пк свёрнут, кнопка возврата к нему приоритетнее уведомления.',
+    code: `const top = 0
+const bottom = rows - 1
+// окнам остаются строки от 1 до rows - 2
+let notice = '', timer
+function showNotice(message, ms = 3600) {
+  clearTimeout(timer)
+  notice = message
+  timer = setTimeout(() => {
+    notice = ''
+    draw()
+  }, ms)
+  draw()
+}
+// каждый раз внутри draw
+const status = notice ? '✦ ' + notice : connectionStatus()`
+  },
+  {
+    id: 'header', name: 'шапка окна', title: 'что поставить над содержимым',
+    lead: 'окно — пластичный конструктор: ему может быть достаточно простой рамки без названия, заголовка в верхней грани или отдельной шапки внутри. если назначение видно по содержимому, как в списке диалогов, оставьте верхнюю линию свободной. большому окну с адресом, навигацией или несколькими командами обычно нужна шапка.',
+    hint: 'перелистните учебные страницы стрелками. в нижнем окне раскройте выбор модели и усилия.',
+    rule: 'шапка занимает строку внутри окна. слева — текущий адрес или название, справа — действия. отделите шапку от содержимого горизонталью. при сжатии сначала сократите адрес, оставив кнопки на своих местах.',
+    detail: 'если строку нужно сэкономить, впишите действия в саму рамку. между соседними кнопками ставьте · с одним пробелом с каждой стороны. точка принадлежит линии и не нажимается. в шапке этого разделителя нет.',
+    source: 'app.js · box-plugin-pane  /  modules/composer-header.js · composerMenus',
+    actual: 'в десктопной шапке приложения точка · допустима между кнопками приложения и системными кнопками окна ОС: (окна) · (−)(□)(×). у панелей плагинов Amadeus верхняя грань остаётся целой, шапку отделяет dividers: [2], а навигация (←)(→) отделяется вертикалью со стыками ┬ │ ┴. в окне ввода модель и усилие занимают верхнюю грань; каждое меню уже включает два наружных пробела, поэтому между ними нужна ровно одна ячейка.',
+    code: `// шапка в строке 1, содержимое с 3
+{ id: 'window', type: 'box', x: 0, y: 0,
+  width: w, height: h, dividers: [2] }
+
+// два меню в рамке другого окна
+const first = menu('model', x + 2, model)
+const dotX = first.x + first.width
+const dot = { id: 'dot', type: 'text',
+  x: dotX, y, text: '·', color: border }
+const second = menu('effort', dotX + 1, effort)`
+  },
+  {
+    id: 'activation', name: 'активация', title: 'первый клик будит окно',
+    lead: 'когда несколько окон видны одновременно, иногда важно явно выбрать рабочее. только в этом режиме первый клик внутри неактивного окна делает его активным. даже если под указателем оказалась кнопка, её действие не выполняется.',
+    hint: 'нажмите «добавить» дважды. затем усыпите окно и попробуйте «закрепить» в шапке или «очистить» на рамке.',
+    rule: 'у спящего окна тускнеют рамка, шапка и содержимое. первый клик внутри возвращает всему окну обычную яркость. второй клик по кнопке добавляет строку. клик по пустому месту внутри тоже будит окно. не передавайте тот же клик кнопке после активации.',
+    detail: 'команды шапки и рамки доступны сразу. они выполняют своё действие без пробуждения. если выбирать рабочее окно не требуется, оставьте все окна активными.',
+    source: 'framemono/style.css · .fm-pane-inactive  /  framemono/index.js · reconcilePane',
+    actual: 'у спящего окна рамка, шапка, прокрутка и консоль тускнеют синхронно до 50 %. клик по заголовку или телу будит окно, а все кнопки шапки и рамки выносятся над слоем активации и срабатывают сразу без пробуждения. в примере перехват ограничен содержимым.',
+    code: `// внешний pane рисует рамку и шапку
+// внутри него только body перехватывает клик
+{ id: 'body', type: 'pane', label: 'список',
+  x: 1, y: 3, width: w - 2, height: 3,
+  inactive: !active, items: body,
+  onActivate: () => { active = true; draw() } }
+
+// рамка тускнеет вместе с содержимым
+.fm-pane[data-fm-id="list-window"]:has(.fm-pane-inactive)
+  > .fm > canvas { opacity: .5; }`
+  },
+  {
+    id: 'modal', name: 'модалки', title: 'одно решение за раз',
+    lead: 'модалка выглядит как окно. только она может лежать поверх остальных островов. для следующего вопроса замените текущую модалку. клик снаружи закрывает её без подтверждения.',
+    hint: 'откройте диалог удаления. данные учебные.',
+    rule: 'размер модалки обычно фиксирован. если текст не помещается, прокручивайте только её содержимое. впишите закрытие в верхнюю границу, а подтверждение и отмену в нижнюю. внутренний отступ содержимого модалки — 2 ячейки от стенки (x = 3 в локальных координатах окна). оставьте внутри вопрос и то, к чему он относится. пока вопрос открыт, фоновые действия недоступны.',
+    detail: 'меню раскрывается веткой своего элемента в сетке. для пояснения используйте строку в окне. всплывающих подсказок нет. на десктопе строка управления окном ОС может оставаться доступной поверх scrim (scrimTopRows = 1 + keepInteractiveIds), пока все элементы самого приложения заблокированы inert.',
+    source: 'framemono/index.js · reconcileOverlay  /  modules/modals.js · buildModalOverlay',
+    actual: 'за открытый диалог отвечают state.modal, overlay и onDismiss. FrameMono сам блокирует фоновые узлы через inert и переводит фокус внутрь overlay и обратно. во всех модалках Amadeus закрытие (×) стоит в верхней границе, а пара (отмена) · (действие) — в нижней; содержимое начинается с x = 3. на десктопе через scrimTopRows = 1 и keepInteractiveIds живыми остаются только нативные кнопки окна ОС.',
+    code: `// заменить значение, не добавлять слой
+state.modal = { kind: 'delete', title }
+const close = () => {
+  state.modal = null
+  draw()
+}
+// внутри overlay с onDismiss: close
+{ id: 'cancel', type: 'button', x: w - 22,
+  y: h - 1, text: '[отмена]', onActivate: close }`
+  },
+  {
+    id: 'palette', name: 'палитра', title: 'один фон · четыре тона',
+    lead: 'берите цвет только из палитры текущей темы. основной тон меняется ступенями. фон у окна, поля и модалки общий. акцент сообщает о действии или состоянии.',
+    hint: 'сравните роли цветов в двух темах.',
+    rule: 'foreground — содержимое. muted — вторичный текст и заметные рамки. dim — слабые метки. line — тихие границы. это шкала контраста, заливать прямоугольники градиентом не нужно.',
+    detail: 'салатовый green — успех, жёлтый amber — активный процесс, negative — ошибка или риск. для редкой пассивной детали можно снизить alpha. свои оттенки, заливки отдельных полей и декоративные акцентные полосы у граней запрещены.',
+    source: 'modules/constants.js · THEMES, PALETTE',
+    actual: 'в Amadeus и FrameMono фон у окон, полей, карточек, кода и модалок общий (background). завершённый шаг получает ✓ и green, активные процессы (загрузка диалога, стриминг, субагенты, озвучка, эквалайзер) — amber, ошибки — negative. ключ light в теме обозначает фирменный акцент; обычное наведение использует amber, подтверждение — green.',
+    code: `const p = PALETTE
+const palette = {
+  ...p, surface: p.background,
+  overlayBg: p.background,
+  hoverBg: p.background
+}
+// редкая дополнительная градация
+{ id: 'note', type: 'text', x, y, text,\n  color: p.muted, alpha: 0.7 }`
+  },
+  {
+    id: 'buttons', name: 'кнопки', title: 'цвет задаёт окружение',
+    lead: 'скруглённые рамки задают форму интерфейса FrameMono. кнопки и раскрывающиеся списки следуют тому же правилу — на экране их обрамляют круглые скобки. квадратные скобки допустимы в исходном коде. обычные подписи оставляйте без скобок.',
+    hint: 'смените ширину. наведите и удерживайте кнопку.',
+    rule: 'кнопки и текст на границе берут тон рамки. внутри они берут второй тон окна — цвет содержимого. в покое все действия одного контекста одинаковы. акцент появляется при наведении и удержании.',
+    detail: 'недоступное действие не реагирует и везде выглядит одинаково. для него здесь взят dim с одинаковой прозрачностью. выбирайте первую подпись, которая помещается целиком вместе со скобками. сохраняйте id и полное доступное имя. строки в длинных списках сущностей (например, список диалогов в боковой панели) могут оставаться без обрамления всей строки скобками.',
+    source: 'framemono/index.js · buttonText  /  app.js · compactCreate',
+    actual: 'в Amadeus кнопки на границе берут тон подписи рамки (titleColor ?? color), внутри окна — foreground, в окне ввода, шапке и футере — muted; в покое все действия одного контекста одинаковы. недоступные кнопки везде рисуются цветом dim с единой прозрачностью. при нехватке места подпись сокращается, например (новый диалог) → (диалог), сохраняя скобки и доступное имя.',
+    code: `const labels = ['[новый диалог]', '[диалог]']
+const text = labels.find(t => textWidth(t) <= room)
+// если не влезло ничего, перенесите действие
+{ id: 'new', type: 'button', x, y, text,
+  label: 'новый диалог', onActivate: create }
+// подтверждение — intent: 'success'
+// удаление — intent: 'danger'`
+  },
+  {
+    id: 'words', name: 'текст', title: 'одно действие · одно название',
+    lead: 'начинайте предложения, подписи и команды со строчной буквы. сохраняйте регистр имён собственных. например, «открыть Amadeus» и «написать Kurisu».',
+    hint: 'откройте поиск в шапке и введите «grid». крестик в строке поиска очищает запрос. нажмите «поиск» ещё раз, чтобы скрыть строку.',
+    rule: 'закрыть убирает окно. назад возвращает на предыдущий экран. выйти завершает сеанс. у этих действий разные последствия. не меняйте глагол ради места.',
+    detail: 'храните в словаре ключ, полную подпись и один знак. закрыть → ×, обновить → ↻, поиск → ⌕. при сжатии меняется только видимая надпись. у кнопки остаются её имя для диктора, id и обработчик. если нет даже трёх ячеек, перенесите действие.',
+    source: 'modules/ui-actions.js · ACTIONS, actionButton',
+    actual: 'в Amadeus подписи и заголовки начинаются со строчной буквы без КАПС, а имена собственные (Amadeus, Kurisu, Telegram) и названия проектов сохраняют свой регистр. в боковой панели кнопка поиска раскрывает строку под шапкой (на узком экране — ⌕). в примере кнопки шапки используют общий словарь, а у крестика в поле своё действие — очистить запрос.',
+    code: `import { actionButton } from './modules/ui-actions.js'
+
+const close = actionButton('close', {
+  id: 'files-close', x, y, room,
+  onActivate: closeFiles
+})
+if (close) items.push(close)
+// иначе пересчитайте раскладку`
+  },
+  {
+    id: 'icons', name: 'значки', title: 'один знак · один рисунок',
+    lead: 'подберите ближайший по смыслу символ Юникода. если шрифт меняет его размер или начертание, задайте рисунок один раз в общем рендерере. в тексте, при выделении и копировании оставьте сам символ.',
+    hint: 'сравните изогнутые линии рамки и значки окна на одной сетке.',
+    rule: 'рамка и значок используют центр, ширину и высоту ячейки. у × две равные диагонали. у угла два отрезка соединены дугой. цвет задаёт окружение. не подгоняйте знак пробелами или сдвигом отдельной кнопки.',
+    detail: 'для нового рисунка проверьте ширину в одну ячейку, добавьте знак в набор и его геометрию в общий обработчик. сравните два шрифта, разные масштабы и нажатие. действие хранит знак, рендерер отвечает за линии.',
+    source: 'framemono/index.js · BOX_GLYPHS, drawBoxGlyph, drawStatusGlyph',
+    actual: 'в Amadeus линии и знаки − □ ❐ × ↻ ⌕ ‖ ▸ ▾ ■ рисует drawBoxGlyph. звёзды и кружки идут через drawStatusGlyph. все они занимают одну ячейку и не зависят от шрифта.',
+    code: `// drawBoxGlyph · центр ячейки cx, cy
+const d = Math.max(2.5, Math.min(cw * 0.34, ch * 0.22))
+c.moveTo(cx - d, cy - d)
+c.lineTo(cx + d, cy + d)
+c.moveTo(cx + d, cy - d)
+c.lineTo(cx - d, cy + d)
+c.stroke()`
+  },
+  {
+    id: 'labels', name: 'подписи', title: 'сначала видимая часть',
+    lead: 'обычную подпись можно прочитать сразу. связанные сведения соберите в одну строку через пробел, среднюю точку и пробел. самое важное поставьте первым.',
+    hint: 'наведите на путь и дождитесь конца строки.',
+    rule: 'горизонтальная прокрутка возможна, но её всегда стоит избегать. сначала сократите подпись, перенесите текст или перестройте окно. для длинного пути оставляйте прокрутку последним вариантом.',
+    detail: 'не прячьте расшифровку в тултип. оставьте её в окне. разделитель · связывает части одной подписи. вертикальная граница разделяет самостоятельные области.',
+    source: 'framemono/index.js · marqueeAt, setMarqueeTarget',
+    actual: 'в modules/composer-header.js имя модели сокращается через fitText. для неподвижных подписей задаётся marquee: false, для текстов ошибок — wrap: true, а marquee: true оставлен для длинных путей, треков и узких списков. для обрезанных пунктов меню допустим нативный title.',
+    code: `{ id: 'meta', type: 'text', x, y,
+  text: ['проект', '3 файла'].join(' · '),
+  marquee: false }
+{ id: 'path', type: 'text', x, y: y + 1,
+  text: path, width: 22, marquee: true }`
+  },
+  {
+    id: 'input', name: 'ввод', title: 'поле начинается с текста',
+    lead: 'в пустом поле видна только короткая подсказка. одного или двух слов достаточно. не вставляйте пример сообщения. нет отдельной заливки, рамки поля или подчёркивания.',
+    hint: 'наберите несколько строк. черновик остаётся здесь.',
+    rule: 'широкая каретка показывает место ввода. дайте тексту вырасти на несколько строк. после достижения предела прокручивайте поле. при перерисовке сохраняйте фокус, выделение и положение каретки.',
+    detail: 'рамка вокруг всей области принадлежит окну. само поле начинается сразу внутри. имя для экранного диктора задайте отдельно, чтобы оно оставалось и после исчезновения подсказки.',
+    source: 'app.js · composer  /  framemono/style.css · fm-wide-caret',
+    actual: 'ввод в чате — это textarea с nativeText и noUnderline. для браузеров без блочной каретки installWideCaret создаёт зеркало текста и рисует каретку шириной 3 пикселя. высоту выбирает приложение.',
+    code: `{ id: 'composer', type: 'textarea',
+  x: 1, y: 1, width: w - 2, height: rows,
+  label: 'поле ввода сообщения',
+  placeholder: 'написать', value: draft,
+  nativeText: true, noUnderline: true,
+  onInput: v => { draft = v } }`
+  },
+  {
+    id: 'scroll', name: 'прокрутка', title: 'ползунок в границе',
+    lead: 'размер окон и модалок обычно фиксирован. новые строки увеличивают длину содержимого. вертикальная прокрутка появляется в правой границе только при переполнении. заголовок и действия остаются на месте.',
+    hint: 'тяните ползунок. сравните короткий и длинный списки.',
+    rule: 'в «обзоре сред» папки раскрываются в одном списке. общий ползунок находится на правой грани. дорожка │ продолжает рамку в её цвете. ползунок ┃ показывает видимую долю списка и положение в нём. при наведении и перетаскивании он получает акцент. если всё помещается, остаётся обычная граница.',
+    detail: 'избегайте горизонтальной прокрутки. переносите текст по ширине окна. для окна шириной w начните scroll в x = 1 и задайте ширину w − 1. последняя колонка попадёт на правую грань. под строки останется w − 2 ячейки. по высоте исключите обе границы и неподвижные строки.',
+    source: 'app.js · scroll-messages  /  framemono/index.js · drawScrollbar',
+    actual: 'в чате msgScrollW равна rightW − 1, а построитель сообщений получает ещё на одну ячейку меньше. в модалке тот же расчёт ведётся от её локального начала координат.',
+    code: `// сначала рамка, затем список
+{ id: 'frame', type: 'box', x: 0, y: 0,
+  width: w, height: h, color: p.muted }
+{ id: 'rows', type: 'scroll', x: 1, y: 1,
+  width: w - 1, height: h - 2,
+  contentRows: lines.length, items: lines }
+// x ползунка = x + width - 1`
+  },
+  {
+    id: 'lines', name: 'линии', title: 'от ячейки до ветки',
+    lead: 'у FrameMono скруглённые рамки по умолчанию. координаты начинаются с нуля. ширина, высота, текст, зона клика и каретка привязаны к целым ячейкам. в символьной сетке есть и псевдографика юникода. элементов вне сетки нет.',
+    hint: 'раскройте меню модели и сравните изгибы веток с углами рамки.',
+    rule: 'тонкие линии ─ │, толстые ━ ┃, пунктир ┆ ┄, двойные ═ ║. для рамок выбирайте скруглённые углы ╭ ╮ ╰ ╯. прямые углы ┌ ┐ └ ┘ — исключение, которое включают явно через sharp: true. стыки ├ ┤ ┬ ┴ и пересечение ┼. толщина показывает функцию, например захват разделителя. не добавляйте полосы ради украшения.',
+    detail: 'рамка записывает символы в сетку. на canvas drawBoxGlyph строит штрихи от центра ячейки к краям, а скругления рисует дугами. так стыки не зависят от начертания шрифта. неподвижная линия внутри box стыкуется с рамкой через ├ и ┤. подвижный разделитель проходит снаружи, между двумя рамками.',
+    source: 'framemono/index.js · BOX_GLYPHS, menuBranch  /  app.js · renderSessionRow',
+    actual: 'в диалогах промежуточная ветка начинается с ├─, последняя с ╰─; меню вправо использует ├ и ╰, влево — ┤ и ╯ (вверх — ╭ и ╮), для строк меню используется boxGlyphSvg. таблицы Markdown используют скруглённые углы ╭ ╮ ╰ ╯, callout-блоки — полурамку ╭─ / │ / ╰─, цитаты — тонкую вертикаль │.',
+    code: `{ id: 'tree', type: 'box', x, y,
+  width: w, height: 7, sharp: false,
+  dividers: [2] }
+const branch = last ? '╰─' : '├─'
+const text = branch + ' ' + title`
+  },
+  {
+    id: 'braille', name: 'брайль', title: 'движение в одной или двух ячейках',
+    lead: 'точки показывают процесс, пока он идёт. у активной загрузки меняется рисунок одной ячейки. в футере две ячейки показывают четыре полосы частот. оба индикатора используют жёлтый акцент amber.',
+    hint: 'сравните вращение точек в первой строке и изменение высоты столбцов во второй.',
+    rule: 'загрузка проходит шесть кадров. в каждом горят три точки, поэтому яркость почти не меняется. у гистограммы каждая половина ячейки — столбец высотой от нуля до трёх точек. столбцы растут снизу вверх.',
+    detail: 'оставьте рядом ясную подпись. при отключённом движении здесь остаётся только текст. для завершения используйте зелёную галочку. не оставляйте брайль как метку ожидания или отмены.',
+    source: 'modules/constants.js · BRAILLE_SPINNER  /  modules/radio.js · formatBrailleHistogram',
+    actual: 'у активного шага, заставки загрузки диалога, индикатора озвучки и гистограммы audioEq в Amadeus цвет amber. в демо справки учитывается prefers-reduced-motion, а в самом Amadeus брайль-индикаторы работают постоянно; здесь гистограмма получает учебные уровни без звука.',
+    code: `const spin = BRAILLE_SPINNER[frame % BRAILLE_SPINNER.length]
+const eq = formatBrailleHistogram([3, 1, 2, 3])
+// для обоих индикаторов
+const color = PALETTE.amber`
+  }
+];
+
+// Four sample levels, encoded by the same formatter as the Amadeus footer.
+const levels = [[1,2,3,1],[2,3,1,2],[3,1,2,0],[1,2,3,2],[2,1,1,3],[3,2,0,1],[2,3,2,1],[1,1,3,2]];
+const spinFrame = () => BRAILLE_SPINNER[state.tick % BRAILLE_SPINNER.length];
+const eqFrame = () => formatBrailleHistogram(levels[state.tick % levels.length]);
+const host = document.querySelector('main');
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const state = {
+  narrow:false, tall:false, revision:1,
+  stacked:false, swapped:false, ratio:{x:0.5,y:0.5},
+  connected:true, notice:'', noticeTimer:null,
+  browser:true, page:1, preview:false, reloads:0, engine:'gpt-6.3-astra', effort:'high', sample:'',
+  awake:false, count:1, pinned:false,
+  files: false, modal: false, deleted: false, short: false, few: false,
+  draft: '', model: 'быстрая', tick: 0,
+  compact:false, open:true, more:false, search:false, query:'',
+  action: '', code: false, codeRatio:null, theme:0, font:MONO_FONTS.findIndex(f=>f.id==='jetbrains-mono'), gap:2
+};
+let p, view, chapter, W, H, items, serial;
+const text = (x,y,value,color=p.foreground,extra={}) =>
+  ({ id:'t'+serial++, type:'text', x,y, text:value, color, marquee:false, ...extra });
+const box = (id,x,y,width,height,title,extra={}) =>
+  ({ id,type:'box',x,y,width,height,title,color:p.muted,titleColor:p.muted,...extra });
+const button = (id,x,y,label,onActivate,extra={}) =>
+  ({ id,type:'button',x,y,text:'['+label+']',label,onActivate,...extra });
+function flip(key) { return () => { state[key] = !state[key]; draw(); }; }
+const number = n => String(n).padStart(2,'0');
+function go(index) {
+  if (chapter !== index) location.hash = chapters[index].id;
+}
+function showNotice(message, ms = 3600) {
+  clearTimeout(state.noticeTimer);
+  state.notice = message;
+  state.noticeTimer = setTimeout(() => {
+    state.notice = '';
+    draw();
+  }, ms);
+  draw();
+}
+function route() {
+  clearTimeout(state.noticeTimer);
+  state.notice = '';
+  state.connected = true;
+  chapter = Math.max(0,chapters.findIndex(c => c.id === location.hash.slice(1)));
+  state.code = state.modal = false;
+  state.awake = false;
+  document.title = 'FrameMono · ' + chapters[chapter].name;
+  draw();
+  view.scrollTo('reading',0);
+  const nav=view.getNode('contents');
+  const row=nav.item.items.find(item=>item.id==='current').y;
+  const first=Math.floor(nav.el.scrollTop/view.cellHeight);
+  if(row<first || row>=first+nav.item.height) view.scrollTo('contents',Math.max(0,row-1));
+}
+function switchMode() {
+  state.theme = THEMES.findIndex(t => t.scheme !== THEMES[state.theme].scheme);
+}
+function changeSetting(key, delta) {
+  const count = {theme:THEMES.length, font:MONO_FONTS.length, gap:5}[key];
+  state[key] = (state[key]+delta+count)%count;
+  draw();
+}
+function footer(row) {
+  // Fixed slots keep both arrows still as the selected name changes.
+  const full = W >= 73;
+  const compact = W < 55;
+  const gapWidth = compact ? (W < 39 ? 5 : 7) : 9;
+  const maxName = full ? 22 : compact ? 12 : 14;
+  const slot = Math.min(maxName,Math.floor((W-20-gapWidth)/2));
+  const names = [
+    ['theme','палитра',THEMES[state.theme].label,slot],
+    ['font','шрифт',MONO_FONTS[state.font].label,slot],
+    ['gap','зазор',String(state.gap),gapWidth]
+  ];
+  const positions = [0,Math.floor((W-gapWidth-6)/2),W-gapWidth-6];
+  return names.flatMap(([key,label,value,size],i)=>{
+    const left = positions[i];
+    const name = key === 'gap' ? (size<7?'заз. ':'зазор ')+value : full ? label+' · '+value : value;
+    const visible = name.length>size ? name.slice(0,size) : name;
+    const arrow = (step,x) => button(key+(step<0?'-prev':'-next'),x,row,step<0?'←':'→',
+      ()=>changeSetting(key,step),{color:p.muted,label:label+' · '+value+' · '+(step<0?'назад':'вперёд')});
+    return [arrow(-1,left),text(left+3+Math.floor((size-textWidth(visible))/2),row,visible),
+      arrow(1,left+3+size)];
+  });
+}
+function fontFamily() {
+  return '"'+MONO_FONTS[state.font].family+'",monospace';
+}
+function palette() {
+  const base = THEMES[state.theme].palette;
+  return { ...base, surface:base.background, overlayBg:base.background,
+    hoverBg:base.background, placeholder:base.muted };
+}
+function list(id,x,y,w,h,count) {
+  const titles = ['сетка и размеры','цвета темы','новый диалог','вид каретки','история правок','поля ввода',
+    'список файлов','вкладки','выбор модели','правки окна','загрузка','сочетания клавиш'];
+  return {id,type:'scroll',label:'диалоги',x:x+1,y:y+1,width:w-1,height:h-2,contentRows:count,
+    items: titles.slice(0,count).map((t,i) => text(1,i,number(i+1)+' · '+t,p.foreground,{width:w-4}))};
+}
+function demo(id,x,y,w) {
+  const add = (...a) => items.push(...a);
+  switch(id) {
+    case 'windows': {
+      const side = state.files && w >= 53;
+      const left = side ? w-21 : w;
+      const compact = state.files && !side;
+      const lines = ['framemono','├─ grid.js','├─ index.js','╰─ style.css'];
+      const toggle = state.files ? (side ? 'скрыть файлы' : 'к диалогу') : 'файлы';
+      add(box('chat',x,y,left,7,''),
+          button('files',x+left-toggle.length-4,y,toggle,flip('files')));
+      if (!compact) {
+        add(text(x+2,y+1,'вы · где рисуется рамка?',p.foreground,{width:left-3}),
+            text(x+2,y+3,'Kurisu · в index.js'),
+            text(x+2,y+4,'функция drawBoxGlyph',p.muted));
+      }
+      if (state.files) {
+        const fx = side ? x+left : x;
+        if (side) add(box('tree',fx,y,21,7,''));
+        lines.forEach((line,i)=>add(text(fx+2,y+i+1,line)));
+      }
+      return 7;
+    }
+    case 'layout': {
+      const width = state.narrow ? 23 : w;
+      const height = state.tall ? 9 : 6;
+      const top = y+1;
+      const right = x+width-1;
+      const footerY = top+height-2;
+      const title = 'файлы проекта';
+      const refresh = actionButton('refresh',{id:'layout-refresh',x:0,y:top+1,
+        room:width-3-textWidth(title),onActivate:()=>{state.revision++;draw();}});
+      refresh.x = right-textWidth(refresh.text);
+      const files = ['app.js','grid.js','index.js','selection.js','style.css'];
+      const visible = height-4;
+      add(button('layout-width',x,y,state.narrow?'шире':'уже',flip('narrow')),
+          button('layout-height',x+7,y,state.tall?'ниже':'выше',flip('tall')),
+          text(x+15,y,width+' × '+height,p.muted),
+          box('project',x,top,width,height,''),
+          text(x+1,top+1,title),refresh,
+          text(x+1,footerY,'видно '+visible+' из '+files.length,p.muted),
+          text(right-5,footerY,'v'+state.revision,p.muted,{width:5}));
+      files.slice(0,visible).forEach((file,i)=>add(text(x+1,top+2+i,file)));
+      return height+1;
+    }
+    case 'split': {
+      const stacked = state.stacked;
+      const axis = stacked ? 'y' : 'x';
+      const top = y+1, h = stacked ? 10 : 5;
+      const origin = stacked ? top : x;
+      const available = (stacked ? h : w)-1;
+      const min = stacked ? 3 : 12;
+      const clamp = n => Math.max(min,Math.min(available-min,Math.round(n)));
+      const size = clamp(state.ratio[axis]*available);
+      const swap = flip('swapped');
+      const names = state.swapped ? ['файлы','диалог'] : ['диалог','файлы'];
+      const pane = (index,offset,length) => {
+        const px = stacked ? x : x+offset;
+        const py = stacked ? top+offset : top;
+        const pw = stacked ? w : length;
+        const ph = stacked ? length : h;
+        const id = names[index]==='диалог' ? 'split-chat' : 'split-files';
+        add(box(id,px,py,pw,ph,''),text(px+1,py+1,names[index]));
+        if (stacked) add(text(px+pw-8,py+1,pw+' × '+ph,p.muted));
+        else add(text(px+1,py+ph-2,pw+' × '+ph,p.muted));
+      };
+      add(button('orientation',x,y,stacked?'рядом':'друг под другом',flip('stacked')),
+          button('swap',x+w-10,y,'поменять',swap));
+      pane(0,0,size);
+      pane(1,size+1,available-size);
+      add({id:'separator',type:'splitter',axis,color:p.dim,
+        x:stacked?x+1:x+size,y:stacked?top+size:top+1,
+        width:stacked?w-2:1,height:stacked?1:h-2,
+        onDoubleClick:swap,
+        onDrag:position=>{
+          state.ratio[axis]=clamp(position-origin)/available;
+          draw();
+        }});
+      return h+1;
+    }
+    case 'footer': {
+      const bottom = y+5;
+      const control = state.connected ? 'отключить' : 'подключить';
+      const settings = w >= 40 ? 'сменить тему' : 'тема';
+      const right = x+w-textWidth(settings)-2;
+      const room = right-x-1;
+      const devices = [{number:1,online:true},{number:2,online:true}];
+      const status = connectionTokens(state.connected,devices,room).map(t=>t.text).join(' ');
+      const message = state.notice ? '✦ '+state.notice : status;
+      const ink = state.notice ? p.amber : state.connected ? p.green : p.muted;
+      add(text(x,y,'Маяк · v1.0',p.muted),
+          button('connection',x+w-textWidth(control)-2,y,control,()=>{
+            state.connected = !state.connected;
+            showNotice(state.connected ? 'связь установлена' : 'связь прервана');
+          },{color:p.muted}),
+          box('devices',x,y+1,w,4,''),
+          text(x+2,y+2,state.connected ? 'устройства · 2' : 'устройства · 0'),
+          actionButton('refresh',{id:'sync',x:x+2,y:y+3,room:w-4,
+            onActivate:()=>showNotice(state.connected ? 'список обновлён' : 'подключите пк')}),
+          text(x,bottom,message,ink,{id:'notice',width:room,ellipsis:true}),
+          button('settings',right,bottom,settings,()=>{
+            switchMode();
+            showNotice(THEMES[state.theme].scheme==='light' ? 'светлая тема' : 'тёмная тема');
+          },{color:p.muted,label:'сменить тему'}));
+      return 6;
+    }
+    case 'header': {
+      const pages = ['окна','шапка','активация'];
+      if (state.browser) {
+        const snapshot = 'снимки';
+        const controls = w - 2 - (3 * 4 + textWidth(snapshot) + 2);
+        const edge = x + controls - 1;
+        const address = 'http://127.0.0.1:4178/guide/' + ['windows','header','activation'][state.page];
+        const step = delta => () => {
+          state.page = (state.page + delta + pages.length) % pages.length;
+          state.preview = false;
+          state.reloads = 0;
+          draw();
+        };
+        const header = { color:p.muted };
+        add(box('browser',x,y,w,6,'',{dividers:[2]}),
+            text(x+1,y+1,address,p.foreground,{width:controls-2,ellipsis:true}),
+            text(edge,y,'┬',p.muted),text(edge,y+1,'│',p.muted),text(edge,y+2,'┴',p.muted),
+            {...actionButton('refresh',{id:'refresh',x:edge+1,y:y+1,room:3,
+              onActivate:()=>{state.reloads++;draw();}}),...header},
+            button('prev-page',edge+4,y+1,'←',step(-1),{...header,label:'назад'}),
+            button('next-page',edge+7,y+1,'→',step(1),{...header,label:'вперёд'}),
+            button('snapshots',edge+10,y+1,snapshot,flip('preview'),header),
+            {...actionButton('close',{id:'close-browser',x:x+w-5,y:y+1,room:3,onActivate:flip('browser')}),...header},
+            text(x+2,y+3,state.preview?'снимки · нет файлов':number(state.page+1)+' · '+pages[state.page]),
+            text(x+2,y+4,'обновлений · '+state.reloads,p.muted));
+      } else add(button('reopen-browser',x,y,'открыть браузер',flip('browser')));
+      const row = y + (state.browser ? 6 : 1);
+      const menu = (key,col,label,options) => ({
+        id:key,type:'menu',x:col,y:row,text:'['+state[key]+']',label,openUp:true,
+        width:textWidth(state[key])+4,color:p.muted,
+        options:options.map(value=>({text:value,onActivate:()=>{state[key]=value;draw();}}))
+      });
+      const first = menu('engine',x+2,'выбор модели',['gpt-6.3-astra','astra']);
+      const dotX = first.x + first.width;
+      add(box('prompt',x,row,w,3,''),first,text(dotX,row,'·',p.muted),
+          menu('effort',dotX+1,'уровень усилия',['low','high']),
+          { id:'sample-draft',type:'input',x:x+2,y:row+1,width:w-4,
+            label:'сообщение',placeholder:'написать',nativeText:true,
+            value:state.sample,onInput:v=>{state.sample=v;} });
+      return row-y+3;
+    }
+    case 'activation': {
+      const pin = state.pinned?'открепить':'закрепить';
+      const body = [
+        text(1,0,'строк · '+state.count),
+        button('append',1,2,'добавить',()=>{state.count++;draw();})
+      ];
+      const windowItems = [
+        box('list-frame',0,0,w,7,'',{dividers:[2]}),
+        text(2,1,state.pinned?'список · ★':'список'),
+        button('pin',w-textWidth(pin)-4,1,pin,flip('pinned'),{color:p.muted}),
+        {id:'body',type:'pane',x:1,y:3,width:w-2,height:3,label:'список',
+         items:body,inactive:!state.awake,active:state.awake,onActivate:()=>{state.awake=true;draw();}},
+        button('clear',2,6,'очистить',()=>{state.count=0;draw();})
+      ];
+      add({id:'list-window',type:'pane',x,y,width:w,height:7,label:'окно списка',active:true,items:windowItems},
+          text(x,y+7,state.awake?'окно активно':'окно неактивно',p.muted));
+      if(state.awake) add(button('sleep',x+w-9,y+7,'усыпить',flip('awake')));
+      return 8;
+    }
+    case 'modal':
+      add(box('history',x,y,w,5,'диалоги'),
+          text(x+2,y+1,state.deleted?'диалог удалён':'сетка и размеры'),
+          button('delete',x+2,y+3,state.deleted?'вернуть':'удалить',()=>{
+            if(state.deleted) state.deleted=false;
+            else state.modal=true;
+            draw();
+          },{intent:state.deleted?'':'danger'}));
+      return 5;
+    case 'palette': {
+      const swatches = [
+        ['foreground','текст'],['muted','второй план'],['dim','слабая метка'],
+        ['line','граница'],['green','готово'],['amber','в работе'],
+        ['negative','ошибка'],['background','общий фон']
+      ];
+      const cols = w >= 70 ? 2 : 1, rows = 8/cols;
+      add(box('tones',x,y,w,rows+2,'тема'),
+          button('theme',x+w-12,y,THEMES[state.theme].scheme==='light'?'тёмная':'светлая',()=>{switchMode();draw();}));
+      swatches.forEach(([key,role],i)=>{
+        const xx=x+2+Math.floor(i/rows)*Math.floor((w-2)/cols), yy=y+1+i%rows;
+        add(text(xx,yy,key==='green'?'✓ ':'██',p[key],{bg:key==='background'?p.muted:p.background}),
+            text(xx+3,yy,key,p.foreground),text(xx+14,yy,role,p.muted,{width:Math.floor((w-2)/cols)-15}));
+      });
+      return rows+2;
+    }
+    case 'buttons': {
+      const room = state.short ? 8 : w-14;
+      const label = ['новый диалог','диалог'].find(t=>textWidth(t)+2<=room);
+      const act = action => () => { state.action=action; draw(); };
+      add(box('actions',x,y,w,6,'действия'),
+          button('width',x+w-11,y,state.short?'шире':'уже',flip('short')),
+          button('create',x+2,y+1,label,act('создан черновик'),{label:'новый диалог',intent:'success'}),
+          button('remove',x+5+textWidth(label),y+1,'удалить',act('черновик удалён'),{intent:'danger'}),
+          button('locked',x+2,y+2,'недоступно',null,{disabled:true,color:p.dim}),
+          text(x+2,y+4,state.action||'выберите действие',p.muted));
+      return 6;
+    }
+    case 'labels':
+      add(box('labels',x,y,w,5,'файл'),
+          text(x+2,y+1,'index.js · исходный код'),
+          text(x+2,y+3,'services/amadeus-chat-api/public/framemono/index.js',p.foreground,
+            {width:Math.min(34,w-4),marquee:true}));
+      return 5;
+    case 'input': {
+      const height = Math.min(6,Math.max(2,wrapWords(state.draft,w-5).length+1));
+      add(box('draft',x,y,w,height+2,'сообщение'),
+          {id:'composer',type:'textarea',x:x+2,y:y+1,width:w-4,height,
+            label:'поле ввода сообщения',nativeText:true,noUnderline:true,enterNewline:true,
+            placeholder:'написать',value:state.draft,onInput:v=>{state.draft=v;draw();}});
+      return height+2;
+    }
+    case 'scroll':
+      add(box('history',x,y,w,6,'диалоги'),list('rows',x,y,w,6,state.few?3:12),
+          button('length',x+w-12,y,state.few?'12 строк':'3 строки',flip('few')),
+          button('show',x+2,y+5,'в модалке',flip('modal')));
+      return 6;
+    case 'lines':
+      add(box('threads',x,y,w,8,'ветки',{dividers:[2]}),
+          text(x+2,y+1,'диалог'),
+          text(x+2,y+3,'├─ набросок'),text(x+2,y+4,'╰─ правки'),
+          {id:'model',type:'menu',x:x+2,y:y+6,text:'['+state.model+']',label:'модель',
+            options:['быстрая','точная','локальная'].map(t=>({text:t,onActivate:()=>{state.model=t;draw();}}))});
+      return 8;
+    case 'words': {
+      if (!state.open) {
+        add(button('reopen',x,y,'открыть файлы',flip('open')));
+        return 1;
+      }
+      const width = state.compact ? 26 : w;
+      const top = y+1;
+      const title = 'файлы';
+      const files = ['index.js','grid.js','style.css','selection.js'];
+      const names = files.slice(0,3+state.more).filter(s=>s.includes(state.query.trim().toLowerCase()));
+      const focusSearch = () => view.getNode('query').el.focus();
+      const toggleSearch = () => {
+        state.search = !state.search;
+        state.query = '';
+        draw();
+        if (state.search) focusSearch();
+      };
+      const close = () => {
+        state.open = state.search = false;
+        state.query = '';
+        draw();
+      };
+      // Reserve two shorter actions before choosing the search label.
+      const room = state.compact ? 9 : width-4-textWidth(title)-3;
+      const find = actionButton('search',{id:'find',x:0,y:top+1,room:room-6,onActivate:toggleSearch});
+      const rest = room-textWidth(find.text);
+      const reload = actionButton('refresh',{id:'reload',x:0,y:top+1,room:rest-3,onActivate:flip('more')});
+      const dismiss = actionButton('close',{id:'files-close',x:0,y:top+1,
+        room:rest-textWidth(reload.text),onActivate:close});
+      add(button('compact',x,y,state.compact?'шире':'уже',flip('compact')),
+          box('files-panel',x,top,width,10,'',{dividers:state.search?[2,4]:[2]}),
+          text(x+2,top+1,title));
+      let right = x+width-2;
+      for (const action of [dismiss,find,reload]) {
+        action.x = right-textWidth(action.text);
+        action.color = p.muted;
+        add(action);
+        right = action.x-1;
+      }
+      if (state.search) {
+        add({id:'query',type:'input',x:x+2,y:top+3,width:width-8,
+              label:'поиск файлов',placeholder:'имя файла',value:state.query,nativeText:true,
+              forceClear:state.query==='',onInput:v=>{state.query=v;draw();}},
+            button('clear-query',x+width-5,top+3,'×',()=>{
+              state.query='';
+              draw();
+              focusSearch();
+            },{label:'очистить запрос',color:p.muted}));
+      }
+      const first = top+(state.search?5:3);
+      (names.length?names:['нет совпадений']).forEach((name,i)=>add(text(x+2,first+i,name)));
+      return 11;
+    }
+    case 'icons':
+      add(box('symbols',x,y,w,7,'геометрия',{dividers:[4]}),
+          text(x+2,y+1,'− □ ❐ ×     окно'),
+          text(x+2,y+2,'╭ ┬ ┼ ╯     границы'),
+          text(x+2,y+3,'☆ ★ ○ ●     статусы'),
+          text(x+2,y+5,'↻ ⌕ ‖ ▸ ▾ ■ действия'));
+      return 7;
+    case 'braille': {
+      const show = !motion.matches;
+      add(box('status',x,y,w,5,'процессы',{dividers:[2]}),
+          text(x+2+(show?2:0),y+1,'загрузка'),
+          text(x+2+(show?3:0),y+3,'музыка · футер'));
+      if(show) add(text(x+2,y+1,spinFrame(),p.amber,{id:'spinner'}),
+                   text(x+2,y+3,eqFrame(),p.amber,{id:'eq'}));
+      return 5;
+    }
+  }
+}
+function overlay(id) {
+  const isList = id === 'scroll';
+  const w = Math.min(W-2,43), h = isList ? 8 : 5;
+  const x = Math.floor((W-w)/2);
+  const y = Math.max(0,Math.floor((H-h)/2));
+  const close = () => { state.modal=false; draw(); };
+  const title = isList?'диалоги':'удаление';
+  const content = [
+    box('frame',0,0,w,h,title),
+    actionButton('close',{id:'close',x:w-5,y:0,room:3,onActivate:close})
+  ];
+  if(isList) content.push(list('modal-rows',0,0,w,h,state.few?3:12));
+  else content.push(text(3,2,'удалить «сетка и размеры»?'),
+    button('cancel',w-22,h-1,'отмена',close),
+    text(w-14,h-1,' · ',p.muted),
+    button('ok',w-11,h-1,'удалить',()=>{state.deleted=true;close();},{intent:'danger'}));
+  return {id:'dialog',type:'overlay',x,y,width:w,height:h,label:title,background:p.background,
+    onDismiss:close,items:content};
+}
+function draw() {
+  const c = chapters[chapter];
+  const scale = 1.15;
+  const baseWidth = innerWidth < 480 ? Math.min(8,Math.max(5,Math.floor(innerWidth/scale/34))) : 9;
+  const cw = baseWidth * scale;
+  const ch = (baseWidth<=8 ? 17 : 19) * scale;
+  const size = (baseWidth<=8 ? Math.min(13,baseWidth*2) : 15) * scale;
+  const rows = Math.floor(innerHeight/ch);
+  W = Math.min(114,Math.max(34,Math.floor(document.body.clientWidth/cw)-2));
+  const side = W >= 92;
+  const panel = side ? 24 : 0;
+  const width = W-panel;
+  const body = width-4;
+  const normalHeight = chapters.length*2+3;
+  const sideHeight = Math.min(normalHeight,Math.max(7,rows-2));
+  items=[]; serial=0;
+  const nextPalette=palette();
+  const changed = !p || p.background!==nextPalette.background || p.foreground!==nextPalette.foreground;
+  p=nextPalette;
+  document.body.style.background=p.background;
+  let y=0;
+  const add = (...a)=>items.push(...a);
+  const paragraph = (s,color=p.foreground) => {
+    for(const line of wrapWords(s,body)) add(text(x,y++,line,color));
+  };
+  const index = number(chapter+1);
+  const repo = '[репозиторий]';
+  add(text(1,y,'FrameMono'),
+      {id:'repository',type:'link',x:W-1-textWidth(repo),y,text:repo,
+       label:'репозиторий FrameMono на GitHub',href:'https://github.com/Master-Ferrari/framemono'});
+  y++;
+  const nav = [];
+  let col=1, row=0;
+  const spaced = sideHeight === normalHeight;
+  chapters.forEach((entry,i)=>{
+    const selected = i===chapter;
+    const size=textWidth(entry.name)+2;
+    if(side) {
+      row=spaced ? 1+i*2 : i;
+      nav.push(selected ? text(2,row,'→',p.amber) : text(1,row,number(i+1),p.muted));
+      col=4;
+    } else if(col+size>W-2) {
+      row++;
+      col=1;
+    }
+    if(selected) nav.push(text(col+1,row,entry.name,side?p.foreground:p.amber,{id:'current'}));
+    else nav.push(button('nav-'+entry.id,col,row,entry.name,()=>go(i)));
+    col+=size+1;
+  });
+  const navWidth=side?panel:W;
+  const navHeight=side?sideHeight:Math.min(row+3,Math.max(3,Math.floor(rows/4)));
+  add(box('index',0,y,navWidth,navHeight,'разделы'),
+      {id:'contents',type:'scroll',x:1,y:y+1,width:navWidth-1,height:navHeight-2,
+       label:'разделы',items:nav,contentRows:row+1});
+  if(!side) y+=navHeight;
+  const top=y;
+  const height=side ? sideHeight : Math.max(7,rows-top-1);
+  H=top+height+1;
+  const shell=items;
+  items=[];
+  const x=1;
+  y=0;
+  paragraph(c.title,p.amber);
+  y++;
+  paragraph(c.lead);
+  y++;
+  paragraph(c.hint,p.muted);
+  y+=demo(c.id,x,y,body);
+  y++;
+  paragraph(c.rule);
+  y++;
+  paragraph(c.detail);
+  y++;
+  add(text(x,y++,'в Amadeus',p.amber));
+  paragraph(c.actual);
+  paragraph(c.source,p.muted);
+  y++;
+  const codeText=state.code?'скрыть код':'показать код';
+  const bottom=top+height-1;
+  const codeX=W-textWidth(codeText)-4;
+  const reading = {id:'reading',type:'scroll',x:panel+1,y:top+1,width:width-1,
+    height:height-2,contentRows:y,items,label:c.title};
+  items=shell;
+  const frame=box('article',panel,top,width,height,index+' / '+number(chapters.length));
+  add(frame,reading);
+  if(state.code) {
+    // Two complete frames and one independent splitter consume five rows.
+    const space=height-5;
+    const minimum=Math.min(3,Math.floor(space/2));
+    const clamp=n=>Math.max(minimum,Math.min(space-minimum,Math.round(n)));
+    const lines=wrapWords(c.code,body);
+    const codeRows=clamp(state.codeRatio===null ? Math.min(lines.length,space/3) : space*state.codeRatio);
+    reading.height=space-codeRows;
+    frame.height=reading.height+2;
+    const dividerY=top+frame.height;
+    const codeTop=dividerY+1;
+    add({id:'code-divider',type:'splitter',axis:'y',x:panel+1,y:dividerY,width:width-2,
+         color:p.dim,onDrag:row=>{
+           state.codeRatio=clamp(bottom-row-2)/space;
+           draw();
+         }},
+        box('source-frame',panel,codeTop,width,codeRows+2,''),
+        {id:'source',type:'scroll',x:panel+1,y:codeTop+1,width:width-1,height:codeRows,
+         contentRows:lines.length,label:'код · '+c.title,
+         items:lines.map((line,i)=>text(1,i,line))});
+  }
+  add(button('code',codeX,bottom,codeText,flip('code')),
+      ...footer(H-1));
+  const family=fontFamily();
+  if(!view) view=new FrameMono({columns:W,rows:H,cellWidth:cw,cellHeight:ch,fontSize:size,
+    fontFamily:family,palette:p,label:'справочник FrameMono',boxGap:state.gap}).mount(host);
+  else {
+    if(changed) view.setPalette(p);
+    if(view.cellWidth!==cw) view.setMetrics({cellWidth:cw,cellHeight:ch,fontSize:size},true);
+    view.resizeGrid(W,H,true);
+    view.setBoxGap(state.gap);
+    if(view.fontFamily!==family) {
+      view.setFontFamily(family);
+      document.fonts.load(size+'px '+family).then(()=>{
+        if(view.fontFamily===family) {
+          view.setMetrics({cellWidth:view.cellWidth,cellHeight:view.cellHeight,fontSize:view.fontSize},true);
+          draw();
+        }
+      });
+    }
+  }
+  if(state.modal) items.push(overlay(c.id));
+  view.render(items);
+}
+window.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && state.modal) view.getNode('dialog').item.onDismiss();
+});
+window.addEventListener('hashchange',route);
+window.addEventListener('resize',draw);
+motion.addEventListener('change',draw);
+setInterval(()=>{
+  if(chapters[chapter].id!=='braille' || motion.matches || document.hidden) return;
+  state.tick++;
+  for (const item of view.getNode('reading').item.items) {
+    if (item.id==='spinner') item.text=spinFrame();
+    if (item.id==='eq') item.text=eqFrame();
+  }
+  view.render(items);
+},150);
+route();
+</script>
+</html>

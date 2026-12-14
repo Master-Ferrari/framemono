@@ -1,0 +1,39 @@
+AnonymousPro-Regular.ttf
+Copyright (c) Mark Simonson 2009-2010. All rights reserved.
+OFL.txt
+
+CascadiaMono-Regular.ttf
+© 2021 Microsoft Corporation. All Rights Reserved.
+OFL.txt
+
+FiraCode-Regular.woff2
+Copyright 2014-2021 The Fira Code Project Authors (https://github.com/tonsky/FiraCode)
+OFL.txt
+
+IBMPlexMono-Regular.woff2
+Copyright 2017 IBM Corp. All rights reserved.
+OFL.txt
+
+JetBrainsMono-Regular.woff2
+Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+OFL.txt
+
+PTMono-Regular.ttf
+Copyright © 2010 ParaType Inc., ParaType Ltd. All rights reserved.
+OFL.txt
+
+RobotoMono-Regular.ttf
+Copyright 2015 The Roboto Mono Project Authors (https://github.com/googlefonts/robotomono)
+OFL.txt
+
+SourceCodePro-Regular.woff2
+© 2023 Adobe (http://www.adobe.com/), with Reserved Font Name ‘Source’
+OFL.txt
+
+TerminusTTF-Regular.ttf
+Copyright (C) 2020 Dimitar Toshkov Zhekov; Copyright (C) 2023 Tilman Blumenbach; Licensed under the SIL Open Font License, Version 1.1
+OFL.txt
+
+UbuntuMono-Regular.ttf
+Copyright 2011 Canonical Ltd.  Licensed under the Ubuntu Font Licence 1.0
+UFL.txt
