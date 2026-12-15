@@ -1246,6 +1246,19 @@ export class FrameMono {
     const p = this.palette;
     this.grid.clear();
     this.inputUnderlines = [];
+    const boxes = this.items.filter(item => item.type === 'box');
+    const restingButtonColor = (item) => {
+      if (item.height > 1) return item.color;
+      for (let i = boxes.length - 1; i >= 0; i--) {
+        const b = boxes[i];
+        if (item.y !== b.y && item.y !== b.y + Math.max(2, b.height ?? 3) - 1) continue;
+        if (item.x < b.x || item.x >= b.x + Math.max(2, b.width ?? 10)) continue;
+        const stroke = b.color ?? p.line;
+        if (stroke === p.line || stroke === p.dim) return p.muted ?? p.foreground;
+        return item.color ?? b.titleColor ?? stroke;
+      }
+      return item.color;
+    };
 
     for (const item of this.items) {
       if (item.type === 'overlay' || item.type === 'drag') continue;
@@ -1374,7 +1387,9 @@ export class FrameMono {
           ? item.intent === 'danger'
             ? p.negative
             : p.positive
-          : item.color ?? p.foreground;
+          : ['button', 'link', 'menu'].includes(item.type)
+            ? restingButtonColor(item) ?? p.foreground
+            : item.color ?? p.foreground;
 
       const isFocusedInput =
         (item.type === 'input' || item.type === 'textarea') &&
