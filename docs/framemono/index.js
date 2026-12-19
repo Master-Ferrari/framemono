@@ -36,7 +36,7 @@ const BOX_GLYPHS = new Set([
   '╭', '╮', '╯', '╰',
   '├', '┤', '┬', '┴', '┼',
   '═', '║',
-  '−', '□', '❐', '×', '↻', '⌕', '‖', '▸', '▾', '▴', '■',
+  '−', '□', '❐', '×', '↻', '⌕', '‖', '▸', '▾', '▴', '■', '🔒', '🔓',
 ]);
 
 const INPUT_GLYPHS = ['░', ...STATUS_GLYPHS, ...[...BOX_GLYPHS].filter(g => g >= '─' && g <= '╿')];
@@ -322,6 +322,95 @@ function drawBoxGlyph(c, g, px, py, cw, ch, color, alpha, gapLevel) {
       filled = true;
       break;
     }
+    case '🔒':
+    case '🔓': {
+      const parity = (cw - (lw & 1)) & 1;
+      const snapWidth = (target, minW, maxW) => {
+        let w = Math.max(minW, Math.min(maxW, Math.round(target)));
+        if ((w & 1) !== parity) {
+          const up = w + 1;
+          const dn = w - 1;
+          if (up <= maxW && (dn < minW || Math.abs(up - target) <= Math.abs(dn - target))) w = up;
+          else if (dn >= minW) w = dn;
+        }
+        return w;
+      };
+      const maxBw = Math.max(4, cw - lw);
+      const bw = snapWidth(maxBw, 4, maxBw);
+      const minSw = Math.max(2, lw + 1);
+      const maxSw = Math.max(minSw, bw - 2 * Math.max(1, lw));
+      const sw = snapWidth(bw * 0.58, minSw, maxSw);
+      const sr = sw * 0.5;
+      const bh = Math.max(cw >= 8 ? 5 : 4, Math.round(bw * 0.76));
+      const stem = Math.max(1, Math.round(bh * 0.24));
+
+      // Center stroke-length mass vertically on cell midpoint (py + ch * 0.5)
+      const wBody = 2 * (bw + bh) + Math.max(1, bh * 0.35);
+      const wStems = 2 * stem;
+      const wArc = Math.PI * sr;
+      const delta =
+        (wBody * (bh * 0.5) - wStems * (stem * 0.5) - wArc * (stem + (2 * sr) / Math.PI)) /
+        (wBody + wStems + wArc);
+      const by = py + Math.round(ch * 0.5 - delta - half) + half;
+      const bx = px + (cw - bw) * 0.5;
+      const sx0 = px + (cw - sw) * 0.5;
+      const sx1 = sx0 + sw;
+      const scx = px + cw * 0.5;
+      const scy = by - stem;
+      const rad = Math.max(1.2, Math.min(2.6, bw * 0.22, bw * 0.5, bh * 0.5));
+
+      // Soft rounded lock body
+      c.moveTo(bx + rad, by);
+      c.lineTo(bx + bw - rad, by);
+      c.arcTo(bx + bw, by, bx + bw, by + rad, rad);
+      c.lineTo(bx + bw, by + bh - rad);
+      c.arcTo(bx + bw, by + bh, bx + bw - rad, by + bh, rad);
+      c.lineTo(bx + rad, by + bh);
+      c.arcTo(bx, by + bh, bx, by + bh - rad, rad);
+      c.lineTo(bx, by + rad);
+      c.arcTo(bx, by, bx + rad, by, rad);
+      c.closePath();
+
+      // Shackle
+      if (g === '🔒') {
+        c.moveTo(sx0, by);
+        c.lineTo(sx0, scy);
+        c.arc(scx, scy, sr, Math.PI, Math.PI * 2, false);
+        c.lineTo(sx1, by);
+        c.stroke();
+      } else {
+        c.stroke();
+        const lift = Math.max(1, Math.round(lw * 0.8));
+        const uy = scy - lift;
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(sx0, by);
+        c.lineTo(sx0, uy);
+        c.arc(scx, uy, sr, Math.PI, Math.PI * 1.72, false);
+        c.stroke();
+      }
+
+      // Keyhole: crisp vertical slot centered inside body
+      const innerH = bh - lw;
+      const kcx = px + cw * 0.5;
+      const kcy = by + bh * 0.5;
+      if (innerH >= 4) {
+        const kh = Math.max(1.5, innerH * 0.4);
+        const kx = lw === 1 && (cw & 1) === 1 ? px + Math.round(cw * 0.5 - half) + half : kcx;
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(kx, kcy - kh * 0.5);
+        c.lineTo(kx, kcy + kh * 0.5);
+        c.stroke();
+      } else {
+        const kx = px + Math.round(cw * 0.5 - half) + half;
+        const ky = Math.round(kcy - half) + half;
+        c.fillStyle = color;
+        c.fillRect(kx - lw * 0.5, ky - lw * 0.5, lw, lw);
+      }
+      filled = true;
+      break;
+    }
   }
   if (!filled) c.stroke();
   c.fillStyle = prevFill;
@@ -340,15 +429,16 @@ function drawStatusGlyph(c, glyph, px, py, cw, ch, color) {
   const cx = px + cw / 2;
   const cy = py + ch / 2;
   const size = Math.min(cw, ch);
-  const dot = glyph === '○' || glyph === '●';
+  const dot = glyph === '○' || glyph === '●' || glyph === '○̸';
+  const smallDot = glyph === '◦' || glyph === '∙';
   const lineWidth = Math.max(0.75, size * 0.085);
   c.fillStyle = color;
   c.strokeStyle = color;
   c.lineWidth = lineWidth;
   c.lineJoin = 'round';
   c.beginPath();
-  if (dot) {
-    c.arc(cx, cy, size * 0.33, 0, Math.PI * 2);
+  if (dot || smallDot) {
+    c.arc(cx, cy, size * (smallDot ? 0.20 : 0.33), 0, Math.PI * 2);
   } else {
     // The two side tips are 18 degrees above the horizontal.
     const radius = Math.min((cw - lineWidth) / (2 * Math.cos(Math.PI / 10)), (ch - lineWidth) / 2);
@@ -358,8 +448,8 @@ function drawStatusGlyph(c, glyph, px, py, cw, ch, color) {
     }
     c.closePath();
   }
-  if (glyph === '●' || glyph === '★') c.fill();
-  if (glyph === '☆̸') {
+  if (glyph === '●' || glyph === '★' || glyph === '∙') c.fill();
+  if (glyph === '☆̸' || glyph === '○̸') {
     // Clip the outline above the rising slash, leaving one stroke width of air.
     // Below the slash the outline continues into it, even on a transparent canvas.
     const mask = new Path2D();
@@ -611,8 +701,202 @@ function ensureGlobalTouchSuppress() {
   }, true);
 }
 
+const FM_PERF_COUNTERS = new Map();
+
+function fmPerfEntry(id, geometryVersion = 0) {
+  let rec = FM_PERF_COUNTERS.get(id);
+  if (!rec) {
+    rec = {
+      id,
+      geometryVersion,
+      renders: 0,
+      skippedRenders: 0,
+      layoutCalls: 0,
+      paintCalls: 0,
+      dirtyRowPaints: 0,
+      patchCalls: 0,
+      patchSkips: 0,
+    };
+    FM_PERF_COUNTERS.set(id, rec);
+  } else {
+    rec.geometryVersion = geometryVersion;
+  }
+  return rec;
+}
+
+function fmRunsEqual(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const ra = a[i];
+    const rb = b[i];
+    if (ra === rb) continue;
+    if (!ra || !rb) return false;
+    if (
+      ra.text !== rb.text ||
+      ra.color !== rb.color ||
+      ra.bg !== rb.bg ||
+      ra.alpha !== rb.alpha ||
+      Boolean(ra.bold) !== Boolean(rb.bold) ||
+      Boolean(ra.italic) !== Boolean(rb.italic) ||
+      Boolean(ra.strike) !== Boolean(rb.strike) ||
+      Boolean(ra.underline) !== Boolean(rb.underline) ||
+      Boolean(ra.decoration) !== Boolean(rb.decoration)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function fmFlatArrayEqual(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function fmArtLinesEqual(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const la = a[i];
+    const lb = b[i];
+    if (la === lb) continue;
+    if (typeof la === 'string' || typeof lb === 'string') return false;
+    if (!la || !lb || la.text !== lb.text || la.color !== lb.color || la.alpha !== lb.alpha) return false;
+  }
+  return true;
+}
+
+function fmMenuOptionsEqual(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const oa = a[i];
+    const ob = b[i];
+    if (oa === ob) continue;
+    if (!oa || !ob || oa.text !== ob.text || Boolean(oa.disabled) !== Boolean(ob.disabled) || oa.intent !== ob.intent) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function fmSelectionRegionEqual(a, b) {
+  if (a.headerY !== b.headerY || a.footerY !== b.footerY || a.footerEndY !== b.footerEndY ||
+      Boolean(a.alignRight) !== Boolean(b.alignRight) || a.railX !== b.railX) {
+    return false;
+  }
+  if (!fmFlatArrayEqual(a.frameRows, b.frameRows)) return false;
+  if (a.rows === b.rows) return true;
+  if (!Array.isArray(a.rows) || !Array.isArray(b.rows) || a.rows.length !== b.rows.length) return false;
+  for (let i = 0; i < a.rows.length; i++) {
+    const ra = a.rows[i];
+    const rb = b.rows[i];
+    if (ra === rb) continue;
+    if (!ra || !rb || ra.y !== rb.y || ra.startX !== rb.startX || ra.endX !== rb.endX) return false;
+  }
+  return true;
+}
+
+function fmItemVisuallyEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.id !== b.id ||
+    a.type !== b.type ||
+    a.x !== b.x ||
+    a.y !== b.y ||
+    a.width !== b.width ||
+    a.height !== b.height ||
+    a.text !== b.text ||
+    a.color !== b.color ||
+    a.bg !== b.bg ||
+    a.alpha !== b.alpha ||
+    Boolean(a.bold) !== Boolean(b.bold) ||
+    Boolean(a.disabled) !== Boolean(b.disabled) ||
+    a.title !== b.title ||
+    a.titleColor !== b.titleColor ||
+    a.hoverColor !== b.hoverColor ||
+    a.borderColor !== b.borderColor ||
+    a.placeholder !== b.placeholder ||
+    a.placeholderColor !== b.placeholderColor ||
+    a.value !== b.value ||
+    a.heldText !== b.heldText ||
+    a.inputType !== b.inputType ||
+    Boolean(a.sharp) !== Boolean(b.sharp) ||
+    Boolean(a.framed) !== Boolean(b.framed) ||
+    a.fill !== b.fill ||
+    a.char !== b.char ||
+    a.axis !== b.axis ||
+    Boolean(a.hoverOnly) !== Boolean(b.hoverOnly) ||
+    Boolean(a.hitOnly) !== Boolean(b.hitOnly) ||
+    a.marquee !== b.marquee ||
+    a.marqueeWidth !== b.marqueeWidth ||
+    a.ellipsis !== b.ellipsis ||
+    Boolean(a.wrap) !== Boolean(b.wrap) ||
+    Boolean(a.compact) !== Boolean(b.compact) ||
+    a.buttonSurface !== b.buttonSurface ||
+    a.buttonColor !== b.buttonColor ||
+    a.buttonGroup !== b.buttonGroup ||
+    a.hoverGroup !== b.hoverGroup ||
+    a.intent !== b.intent ||
+    a.underline !== b.underline ||
+    a.nativeText !== b.nativeText ||
+    a.inkBg !== b.inkBg ||
+    a.inkHalo !== b.inkHalo ||
+    Boolean(a.hidden) !== Boolean(b.hidden) ||
+    Boolean(a.inactive) !== Boolean(b.inactive) ||
+    Boolean(a.locked) !== Boolean(b.locked) ||
+    a.src !== b.src ||
+    a.contentRows !== b.contentRows ||
+    a.contentCols !== b.contentCols ||
+    a.background !== b.background
+  ) {
+    return false;
+  }
+  if (a.type === 'rich') return fmRunsEqual(a.runs, b.runs);
+  if (a.type === 'box') return fmFlatArrayEqual(a.dividers, b.dividers);
+  if (a.type === 'art') return fmArtLinesEqual(a.lines, b.lines);
+  if (a.type === 'menu') return fmMenuOptionsEqual(a.options, b.options);
+  if (a.type === 'selectionRegion') return fmSelectionRegionEqual(a, b);
+  if (a.type === 'selectableText') return fmFlatArrayEqual(a.lines, b.lines);
+  return true;
+}
+
+function fmItemsVisuallyEqual(prev, next) {
+  if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    if (!fmItemVisuallyEqual(prev[i], next[i])) return false;
+  }
+  return true;
+}
+
 /** Fixed-cell canvas surface; all coordinates and widths are integer cells. */
 export class FrameMono {
+  static getPerfCounters() {
+    const out = {};
+    for (const [id, rec] of FM_PERF_COUNTERS) {
+      out[id] = { ...rec };
+    }
+    return out;
+  }
+
+  static resetPerfCounters() {
+    for (const rec of FM_PERF_COUNTERS.values()) {
+      rec.renders = 0;
+      rec.skippedRenders = 0;
+      rec.layoutCalls = 0;
+      rec.paintCalls = 0;
+      rec.dirtyRowPaints = 0;
+      rec.patchCalls = 0;
+      rec.patchSkips = 0;
+    }
+  }
+
   constructor({
     columns = 76,
     rows = 34,
@@ -623,7 +907,9 @@ export class FrameMono {
     boxGap = 2,
     palette = {},
     label = 'text interface',
+    perfId = '',
     onBeforeCells = null,
+    isBeforeCellsActive = null,
     scrollHost = null,
     scrollAxis = 'y',
     viewportRows = rows,
@@ -644,6 +930,7 @@ export class FrameMono {
       fontFamily,
       boxGap: Math.max(0, Math.min(4, Number.isFinite(Number(boxGap)) ? Math.round(Number(boxGap)) : 2)),
       onBeforeCells,
+      isBeforeCellsActive,
       scrollHost,
       scrollAxis,
       viewportRows,
@@ -651,6 +938,12 @@ export class FrameMono {
       buttonSurface,
       buttonColor,
     });
+    this._perfId = String(perfId || label || 'root');
+    this._geometryVersion = 0;
+    this._visualDirty = true;
+    this._lastRenderGeomVer = -1;
+    this._lastVisualSig = '';
+    this._itemIndexById = new Map();
     this.palette = { ...defaults, ...palette };
     this.items = [];
     this.nodes = new Map();
@@ -666,6 +959,8 @@ export class FrameMono {
     this._overlayInertNodes = new Set();
     this._laidOutStart = 0;
     this._laidOutEnd = 0;
+    this._writtenStart = 0;
+    this._writtenEnd = 0;
     this._selStartRow = 0;
     this._selEndRow = 0;
     this._selSig = '';
@@ -889,10 +1184,11 @@ export class FrameMono {
       }
       const { x, y } = this.cellAt(e);
       const hit = this.hitAt(x, y);
-      if (hit && !hit.disabled && hit.onSecondaryActivate) {
+      const handler = hit && !hit.disabled ? (hit.onContextMenu || hit.onSecondaryActivate) : null;
+      if (handler) {
         e.preventDefault();
         e.stopPropagation();
-        if (e.pointerType !== 'touch') hit.onSecondaryActivate(e);
+        if (e.pointerType !== 'touch') handler(e);
       }
     });
     this.releaseHold = (e) => {
@@ -1105,15 +1401,15 @@ export class FrameMono {
           return prefix + ' '.repeat(Math.max(0, width - textWidth(prefix))) + (openUp ? '╯' : '╮');
         }
         const corner = openUp ? '╰' : '╭';
-        return ' '.repeat(this.actionOffset(item)) + corner + label;
+        return corner + label;
       }
-      return item.compact ? '(' + label + ')' : ' (' + label + ') ';
+      return '(' + label + ')';
     }
     return buttonText(item.text ?? '', held);
   }
 
-  actionOffset(item) {
-    return item.type === 'menu' && !item.compact ? 1 : 0;
+  actionOffset() {
+    return 0;
   }
 
   actionWidth(item) {
@@ -1585,6 +1881,26 @@ export class FrameMono {
     return this;
   }
 
+  _perfRecord(field) {
+    const rec = fmPerfEntry(this._perfId, this._geometryVersion);
+    rec[field] = (rec[field] || 0) + 1;
+  }
+
+  _bumpGeometry() {
+    this._geometryVersion++;
+    this._visualDirty = true;
+  }
+
+  _hasActiveBeforeCells() {
+    if (typeof this.onBeforeCells !== 'function') return false;
+    return typeof this.isBeforeCellsActive === 'function' ? Boolean(this.isBeforeCellsActive()) : true;
+  }
+
+  _visualStateSig() {
+    const activeId = typeof document !== 'undefined' ? document.activeElement?.dataset?.fmId || '' : '';
+    return `${this.hovered || ''}|${this.hoveredGroup || ''}|${this.pressed?.id || ''}|${this.menuId || ''}|${this.marqueeId || ''}|${this.marqueeOffset || 0}|${this.focused || ''}|${activeId}|${this.buttonSurface || ''}|${this.buttonColor || ''}`;
+  }
+
   resizeGrid(columns, rows, skipPaint = false) {
     if (this.columns === columns && this.rows === rows) return this;
     if (this.menu) this.closeMenu();
@@ -1593,6 +1909,9 @@ export class FrameMono {
     this.grid = new Grid(columns, rows);
     this._laidOutStart = 0;
     this._laidOutEnd = 0;
+    this._writtenStart = 0;
+    this._writtenEnd = 0;
+    this._bumpGeometry();
     this.resize(skipPaint);
     return this;
   }
@@ -1649,6 +1968,7 @@ export class FrameMono {
     if (!this.scrollHost || this.scrollAxis !== 'x') this.canvas.style.left = '0px';
     if (!this.scrollHost || this.scrollAxis === 'x') this.canvas.style.top = '0px';
     this.dpr = dpr;
+    this._bumpGeometry();
     this.updateSelectionLetterSpacing();
     if (!skipPaint) this.paint();
   }
@@ -1682,14 +2002,20 @@ export class FrameMono {
 
   setPalette(nextPalette = {}) {
     this.palette = { ...this.palette, ...nextPalette };
+    this._bumpGeometry();
     this.applyPaletteVars();
     for (const entry of this.nodes.values()) {
       if (entry.view) {
         if (entry.isOverlay) {
+          const baseBg = this.palette.overlayBg || this.palette.background;
           entry.view.setPalette({
             ...this.palette,
-            background: entry.item?.background || this.palette.overlayBg || this.palette.background,
+            background: entry.item?.background || baseBg,
+            surface: this.palette.surface || baseBg,
+            hoverBg: this.palette.hoverBg || baseBg,
           });
+        } else if (entry.item?.background) {
+          entry.view.setPalette({ ...this.palette, background: entry.item.background });
         } else {
           entry.view.setPalette(this.palette);
         }
@@ -1703,6 +2029,7 @@ export class FrameMono {
     const next = Math.max(0, Math.min(4, Math.round(Number(boxGap) || 0)));
     if (next === this.boxGap) return this;
     this.boxGap = next;
+    this._bumpGeometry();
     for (const entry of this.nodes.values()) {
       if (entry.ink) this.syncInputInk(entry);
       if (entry.view) {
@@ -1716,6 +2043,7 @@ export class FrameMono {
   setFontFamily(fontFamily) {
     if (!fontFamily || fontFamily === this.fontFamily) return this;
     this.fontFamily = fontFamily;
+    this._bumpGeometry();
     this.applyFontVars();
     for (const entry of this.nodes.values()) {
       if (entry.view) {
@@ -1733,6 +2061,7 @@ export class FrameMono {
     this.cellWidth = cellWidth;
     this.cellHeight = cellHeight;
     this.fontSize = fontSize;
+    this._bumpGeometry();
     this.applyFontVars();
     for (const entry of this.nodes.values()) {
       if (entry.view) {
@@ -1752,6 +2081,8 @@ export class FrameMono {
       this.grid = new Grid(columns, rows);
       this._laidOutStart = 0;
       this._laidOutEnd = 0;
+      this._writtenStart = 0;
+      this._writtenEnd = 0;
       this.resize(true);
     }
     return this;
@@ -1759,10 +2090,14 @@ export class FrameMono {
 
   render(items) {
     if (this.disposed) throw new Error('surface is disposed');
+    this._perfRecord('renders');
     const ids = new Set();
-    for (const item of items) {
+    const indexById = new Map();
+    for (let idx = 0; idx < items.length; idx++) {
+      const item = items[idx];
       if (!item.id || ids.has(item.id)) throw new Error('every item needs a unique id: ' + item.id);
       ids.add(item.id);
+      indexById.set(item.id, idx);
       if (![item.x, item.y].every(Number.isInteger)) throw new TypeError('coordinates must be integers');
       if (
         item.type === 'scroll' &&
@@ -1780,15 +2115,30 @@ export class FrameMono {
         throw new RangeError('invalid item width');
       }
     }
+    const visualSig = this._visualStateSig();
+    const prevItems = this.items;
+    const prevHadRegions = Boolean(this.hasTextRegions);
     const hasRegions = items.some(item => item.type === 'selectableText');
-    if (hasRegions !== Boolean(this.hasTextRegions)) {
+    let canSkipPaint =
+      !this._visualDirty &&
+      this._lastRenderGeomVer === this._geometryVersion &&
+      this._lastVisualSig === visualSig &&
+      !this._hasActiveBeforeCells() &&
+      !this.menu &&
+      hasRegions === prevHadRegions &&
+      prevItems.length > 0 &&
+      fmItemsVisuallyEqual(prevItems, items);
+
+    if (hasRegions !== prevHadRegions) {
       this.hasTextRegions = hasRegions;
       this._selStartRow = -1;
       this.selectionText.data = '';
       this.selection.replaceChildren(...(hasRegions ? [] : [this.selectionText]));
       Object.assign(this.selection.style, { top: '0px', bottom: '0px', height: '' });
+      canSkipPaint = false;
     }
     this.items = items.map((item) => ({ ...item }));
+    this._itemIndexById = indexById;
     this.selectionRegions = this.items.filter((item) => item.type === 'selectionRegion');
     if (this._selAnchorRegion) {
       this._selAnchorRegion = this.selectionRegions.find((r) => r.id === this._selAnchorRegion.id) ?? null;
@@ -1812,13 +2162,18 @@ export class FrameMono {
         signature(current.options) !== signature(this.menuInfo.options)
       ) {
         this.closeMenu();
+        canSkipPaint = false;
       }
     }
+    const prevNodeCount = this.nodes.size;
+    let nodesMutated = false;
     if (this.scrollHost) {
       const { startRow, endRow } = this.visibleRowBounds(24);
       this.reconcileVirtualNodes(startRow, endRow);
+      if (this.nodes.size !== prevNodeCount) nodesMutated = true;
     } else {
       const hasOverlayNext = this.items.some((it) => it.type === 'overlay');
+      if (hasOverlayNext !== Boolean(this._overlayActive)) nodesMutated = true;
       if (hasOverlayNext && !this._overlayActive) {
         const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
         this._prevFocusBeforeOverlay =
@@ -1833,6 +2188,7 @@ export class FrameMono {
       }
       for (const [id, entry] of this.nodes) {
         if (!ids.has(id)) {
+          nodesMutated = true;
           entry.view?.dispose();
           entry.caretMirror?.remove();
           entry.ink?.remove();
@@ -1843,10 +2199,113 @@ export class FrameMono {
         }
       }
       for (const item of this.items) this.reconcile(item);
+      if (this.nodes.size !== prevNodeCount) nodesMutated = true;
       this.syncOverlayState();
     }
-    this.paint();
+    if (canSkipPaint && !nodesMutated && !this._visualDirty && this._lastRenderGeomVer === this._geometryVersion) {
+      this._perfRecord('skippedRenders');
+    } else {
+      this._visualDirty = false;
+      this._lastRenderGeomVer = this._geometryVersion;
+      this._lastVisualSig = this._visualStateSig();
+      this.paint();
+    }
     return this;
+  }
+
+  /**
+   * Fast-path update for pure canvas text/rich indicators whose geometry is unchanged.
+   * Repaints only the dirty rows intersecting visible canvas bounds.
+   */
+  patchItems(patches) {
+    if (
+      this.disposed ||
+      !this.context ||
+      !Array.isArray(patches) ||
+      !patches.length ||
+      !this.items.length ||
+      this.menuInfo ||
+      this._hasActiveBeforeCells()
+    ) {
+      return { patched: false, changed: false };
+    }
+    const staged = [];
+    for (let i = 0; i < patches.length; i++) {
+      const p = patches[i];
+      if (!p || !p.id) return { patched: false, changed: false };
+      const idx = this._itemIndexById.get(p.id);
+      if (idx === undefined) return { patched: false, changed: false };
+      const item = this.items[idx];
+      if (!item || (item.type !== 'text' && item.type !== 'rich')) {
+        return { patched: false, changed: false };
+      }
+      if (
+        (p.x !== undefined && p.x !== item.x) ||
+        (p.y !== undefined && p.y !== item.y) ||
+        (p.width !== undefined && p.width !== item.width) ||
+        (p.height !== undefined && p.height !== item.height)
+      ) {
+        return { patched: false, changed: false };
+      }
+      const nextText = p.text !== undefined ? p.text : item.text;
+      const nextColor = p.color !== undefined ? p.color : item.color;
+      const nextBg = p.bg !== undefined ? p.bg : item.bg;
+      const nextAlpha = p.alpha !== undefined ? p.alpha : item.alpha;
+      const nextBold = p.bold !== undefined ? p.bold : item.bold;
+      const nextRuns = p.runs !== undefined ? p.runs : item.runs;
+      const changed =
+        nextText !== item.text ||
+        nextColor !== item.color ||
+        nextBg !== item.bg ||
+        nextAlpha !== item.alpha ||
+        Boolean(nextBold) !== Boolean(item.bold) ||
+        (item.type === 'rich' && !fmRunsEqual(item.runs, nextRuns));
+      if (changed) {
+        staged.push({ idx, item, nextText, nextColor, nextBg, nextAlpha, nextBold, nextRuns });
+      }
+    }
+    if (!staged.length) {
+      this._perfRecord('patchSkips');
+      return { patched: true, changed: false };
+    }
+    const visRows = this.canvasRows || this.rows;
+    const ch = this.cellHeight;
+    const startRow =
+      this.scrollHost && visRows < this.rows
+        ? Math.max(0, Math.min(this.rows - visRows, Math.floor(this.scrollHost.scrollTop / ch)))
+        : 0;
+    const endRow = Math.min(this.rows, startRow + visRows);
+    const dirtyRows = new Set();
+    for (let i = 0; i < staged.length; i++) {
+      const s = staged[i];
+      const nextItem = {
+        ...s.item,
+        text: s.nextText,
+        color: s.nextColor,
+        bg: s.nextBg,
+        alpha: s.nextAlpha,
+        bold: s.nextBold,
+        ...(s.item.type === 'rich' ? { runs: Array.isArray(s.nextRuns) ? s.nextRuns.map((r) => ({ ...r })) : [] } : {}),
+      };
+      this.items[s.idx] = nextItem;
+      const ih = Math.max(1, nextItem.height ?? 1);
+      for (let r = nextItem.y; r < nextItem.y + ih; r++) {
+        if (r >= startRow && r < endRow) dirtyRows.add(r);
+      }
+    }
+    if (!dirtyRows.size) {
+      this._perfRecord('patchSkips');
+      return { patched: true, changed: false };
+    }
+    this._perfRecord('patchCalls');
+    if (this.scrollHost && (startRow < this._laidOutStart || endRow > this._laidOutEnd)) {
+      this.syncVirtualWindow(true);
+      this.paintCanvas();
+      return { patched: true, changed: true };
+    }
+    this.layoutCells(dirtyRows);
+    this.paintCanvas(dirtyRows);
+    return { patched: true, changed: true };
   }
 
   reconcileTextRegion(item) {
@@ -2105,15 +2564,28 @@ export class FrameMono {
       }
       if (item.referrerPolicy !== undefined && el.referrerPolicy !== item.referrerPolicy) el.referrerPolicy = item.referrerPolicy;
       if (item.allow !== undefined && el.getAttribute('allow') !== String(item.allow)) el.setAttribute('allow', String(item.allow));
-      const nextSrc = item.src ?? (item.type === 'console' ? '/app/api/console/view' : 'about:blank');
       const nextTitle = item.label || (item.type === 'console' ? 'консоль Amadeus' : 'iframe');
       if (el.title !== nextTitle) el.title = nextTitle;
       const forceReload = item.reloadKey !== undefined && entry.reloadKey !== undefined && entry.reloadKey !== item.reloadKey;
       entry.reloadKey = item.reloadKey;
-      if (el.getAttribute('src') !== nextSrc || forceReload) el.src = nextSrc;
+      if (item.srcdoc !== undefined) {
+        const nextDoc = String(item.srcdoc);
+        if (el.hasAttribute('src')) el.removeAttribute('src');
+        if (entry.srcdoc !== nextDoc || forceReload) {
+          entry.srcdoc = nextDoc;
+          el.srcdoc = nextDoc;
+        }
+      } else {
+        if (entry.srcdoc !== undefined) {
+          entry.srcdoc = undefined;
+          el.removeAttribute('srcdoc');
+        }
+        const nextSrc = item.src ?? (item.type === 'console' ? '/app/api/console/view' : 'about:blank');
+        if (el.getAttribute('src') !== nextSrc || forceReload) el.src = nextSrc;
+      }
       Object.assign(el.style, {
         visibility: item.hidden ? 'hidden' : 'visible',
-        opacity: item.hidden ? '0' : item.inactive ? '0.5' : '1',
+        opacity: item.hidden ? '0' : item.inactive ? '0.5' : String(item.alpha ?? 1),
         pointerEvents: item.hidden || item.inactive ? 'none' : 'auto',
         zIndex: item.hidden ? '-1' : '5',
         border: '0',
@@ -2263,6 +2735,7 @@ export class FrameMono {
         columns: item.width, rows: item.height, cellWidth: this.cellWidth, cellHeight: this.cellHeight,
         fontSize: this.fontSize, fontFamily: this.fontFamily, boxGap: this.boxGap, palette: this.palette,
         label: item.label,
+        perfId: `${this._perfId}/${item.id}`,
         buttonSurface: item.buttonSurface ?? this.buttonSurface,
         buttonColor: item.buttonColor ?? this.buttonColor,
       }).mount(el);
@@ -2369,6 +2842,10 @@ export class FrameMono {
     }
     const cols = item.width;
     const rows = item.height;
+    const baseBg = this.palette.overlayBg || this.palette.background;
+    const nextBg = item.background || baseBg;
+    const nextSurface = this.palette.surface || baseBg;
+    const nextHoverBg = this.palette.hoverBg || baseBg;
     if (!entry) {
       const scrim = document.createElement('div');
       scrim.className = 'fm-overlay-scrim';
@@ -2386,17 +2863,34 @@ export class FrameMono {
         fontSize: this.fontSize,
         fontFamily: this.fontFamily,
         boxGap: this.boxGap,
-        palette: { ...this.palette, background: item.background || this.palette.overlayBg || this.palette.background },
+        palette: { ...this.palette, background: nextBg, surface: nextSurface, hoverBg: nextHoverBg },
         label: item.label ?? item.id,
+        perfId: `${this._perfId}/${item.id}`,
         buttonSurface: item.buttonSurface ?? 'modal',
         buttonColor: item.buttonColor ?? null,
       }).mount(el);
+      view.element.addEventListener('pointerdown', (e) => {
+        if (entry.item?.background !== 'transparent') return;
+        if (e.target !== view.element && e.target !== view.selection) return;
+        const { x, y } = view.cellAt(e);
+        const cell = view.grid.cells[y]?.[x];
+        if (!cell || (!cell.bg && (!cell.glyph || cell.glyph === ' '))) {
+          entry.item.onDismiss?.();
+        }
+      });
       entry = { el, view, scrim, item, isOverlay: true };
       this.nodes.set(item.id, entry);
       this.element.append(scrim, el);
     }
     entry.item = item;
     const { el, view, scrim } = entry;
+    if (
+      view.palette.background !== nextBg ||
+      view.palette.surface !== nextSurface ||
+      view.palette.hoverBg !== nextHoverBg
+    ) {
+      view.setPalette({ ...this.palette, background: nextBg, surface: nextSurface, hoverBg: nextHoverBg });
+    }
     const scrimTopRows = Math.max(0, Number(item.scrimTopRows ?? 0) || 0);
     scrim.style.top = scrimTopRows > 0 ? scrimTopRows * this.cellHeight + 'px' : '0';
     Object.assign(el.style, {
@@ -2408,7 +2902,7 @@ export class FrameMono {
     view.buttonSurface = item.buttonSurface ?? 'modal';
     view.buttonColor = item.buttonColor ?? null;
     if (view.columns !== cols || view.rows !== rows) {
-      view.resizeGrid(cols, rows);
+      view.resizeGrid(cols, rows, true);
     }
     view.render(item.items ?? []);
   }
@@ -2524,10 +3018,17 @@ export class FrameMono {
       rows = Math.max(item.height, item.contentRows ?? 0);
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
-        const bottom = child.y + (child.height ?? 1) + (child.type === 'menu' ? child.options?.length ?? 0 : 0);
+        const menuPad =
+          child.type === 'menu'
+            ? child.noScrollPad
+              ? 0
+              : Math.min(child.options?.length ?? 0, child.maxRows ?? child.options?.length ?? 0)
+            : 0;
+        const bottom = child.y + (child.height ?? 1) + menuPad;
         if (bottom > rows) rows = bottom;
       }
     }
+    const scrollBg = item.background || this.palette.background;
     if (!entry) {
       const el = document.createElement('div');
       el.className = isHoriz ? 'fm-scroll fm-scroll-x' : 'fm-scroll';
@@ -2542,8 +3043,9 @@ export class FrameMono {
         fontSize: this.fontSize,
         fontFamily: this.fontFamily,
         boxGap: this.boxGap,
-        palette: this.palette,
+        palette: item.background ? { ...this.palette, background: item.background } : this.palette,
         label: item.label ?? item.id,
+        perfId: `${this._perfId}/${item.id}`,
         scrollHost: el,
         scrollAxis: isHoriz ? 'x' : 'y',
         viewportRows,
@@ -2589,6 +3091,9 @@ export class FrameMono {
     }
     entry.item = item;
     const { el, view } = entry;
+    if (view.palette.background !== scrollBg) {
+      view.setPalette(item.background ? { ...this.palette, background: item.background } : this.palette);
+    }
     const prevVpRows = view.viewportRows;
     const prevVpCols = view.viewportCols;
     view.viewportRows = viewportRows;
@@ -2609,10 +3114,19 @@ export class FrameMono {
         view.rows = rows;
         view._laidOutStart = 0;
         view._laidOutEnd = 0;
+        view._writtenStart = 0;
+        view._writtenEnd = 0;
       }
       view.resize(true);
+      this._visualDirty = true;
     }
+    const prevScrollPos = isHoriz ? el.scrollLeft : el.scrollTop;
     view.render(children);
+    const scrollSig = `${columns}|${rows}|${viewportCols}|${viewportRows}|${prevScrollPos}|${isHoriz ? el.scrollLeft : el.scrollTop}`;
+    if (entry._lastScrollSig !== scrollSig) {
+      entry._lastScrollSig = scrollSig;
+      this._visualDirty = true;
+    }
     this.updateScrollbar(entry, false);
   }
 
@@ -3052,7 +3566,8 @@ export class FrameMono {
     menu.setAttribute('aria-label', item.label ?? item.text);
     const options = item.options ?? [];
     const desiredW = Math.max(2, ...options.map((o) => textWidth(buttonText(o.text, false, true)) + 2));
-    const wantRows = Math.max(1, Math.min(options.length, 14));
+    const maxMenuRows = Number.isFinite(item.maxRows) && item.maxRows > 0 ? Math.floor(item.maxRows) : 14;
+    const wantRows = Math.max(1, Math.min(options.length, maxMenuRows));
     let availBelow = Math.max(0, this.rows - (item.y + 1));
     let availAbove = Math.max(0, item.y);
     if (this.scrollHost) {
@@ -3065,7 +3580,12 @@ export class FrameMono {
         availAbove = visAbove;
       }
     }
-    const openUp = item.openUp ? availAbove > 0 : availBelow < wantRows && availAbove > availBelow;
+    const openUp =
+      item.openUp === true
+        ? availAbove > 0
+        : item.openUp === false
+          ? availBelow <= 0 && availAbove > 0
+          : availBelow < wantRows && availAbove > availBelow;
     const visibleRows = openUp
       ? Math.max(1, Math.min(wantRows, availAbove))
       : Math.max(1, Math.min(wantRows, Math.max(1, availBelow)));
@@ -3249,12 +3769,21 @@ export class FrameMono {
       ? trigger.parentElement
       : this.element;
     menuHost.append(menu);
+    const menuButtons = [...listEl.querySelectorAll('button')];
+    const selectedIdx = options.findIndex((o) => o && o.selected && !o.disabled);
+    if (needsScroll && selectedIdx >= 0) {
+      const maxOffset = Math.max(0, options.length - visibleRows);
+      const targetRow = Math.max(0, Math.min(maxOffset, selectedIdx - Math.floor(visibleRows / 2)));
+      listEl.scrollTop = targetRow * this.cellHeight;
+      info.offset = targetRow;
+    }
     this.menu = menu;
     this.menuInfo = info;
     ACTIVE_MENU_VIEWS.add(this);
     this.paint();
     trigger.setAttribute('aria-expanded', 'true');
-    listEl.querySelector('button:not(:disabled)')?.focus();
+    const focusTarget = (selectedIdx >= 0 ? menuButtons[selectedIdx] : null) || listEl.querySelector('button:not(:disabled)');
+    focusTarget?.focus({ preventScroll: true });
   }
 
   closeMenu(restoreFocus = false) {
@@ -3282,25 +3811,35 @@ export class FrameMono {
     this.getNode(id)?.el.focus();
   }
 
-  layoutCells() {
+  layoutCells(dirtyRows = null) {
+    this._perfRecord('layoutCalls');
     const p = this.palette;
     const isVirtualized = Boolean(this.scrollHost);
+    const hasDirty = Boolean(dirtyRows && dirtyRows.size > 0);
     let rangeStart = 0;
     let rangeEnd = this.rows;
-    if (isVirtualized) {
+    if (hasDirty) {
+      for (const r of dirtyRows) {
+        if (r >= 0 && r < this.rows) this.grid.clearRange(r, r + 1);
+      }
+      this.inputUnderlines = this.inputUnderlines.filter((u) => !dirtyRows.has(u.y));
+    } else if (isVirtualized) {
       const bounds = this.visibleRowBounds(24);
       rangeStart = bounds.startRow;
       rangeEnd = bounds.endRow;
-      if (this._laidOutEnd > this._laidOutStart) {
-        this.grid.clearRange(this._laidOutStart, this._laidOutEnd);
+      const prevStart = Math.min(this._laidOutStart, this._writtenStart);
+      const prevEnd = Math.max(this._laidOutEnd, this._writtenEnd);
+      if (prevEnd > prevStart) {
+        this.grid.clearRange(prevStart, prevEnd);
       }
       this.grid.clearRange(rangeStart, rangeEnd);
+      this.inputUnderlines = [];
     } else {
       this.grid.clear();
+      this.inputUnderlines = [];
     }
     let writtenStart = rangeStart;
     let writtenEnd = rangeEnd;
-    this.inputUnderlines = [];
 
     // Wrapped inline buttons share their pointer state across visual rows.
     const hoveredButtonGroup = this.nodes.get(this.hovered)?.item.buttonGroup;
@@ -3335,7 +3874,7 @@ export class FrameMono {
     for (const item of this.items) {
       if (item.type === 'overlay' || item.type === 'pane' || item.type === 'drag' || item.type === 'selectableText' || item.type === 'selectionRegion' || item.hitOnly) continue;
       if (item.hoverOnly && !this.isItemHoverVisible(item)) continue;
-      if (isVirtualized) {
+      if (hasDirty || isVirtualized) {
         const ih =
           item.height !== undefined
             ? item.height
@@ -3344,9 +3883,23 @@ export class FrameMono {
               : item.type === 'vline' || item.type === 'splitter'
                 ? Math.max(1, this.rows - item.y)
                 : 1;
-        if (item.y + ih <= rangeStart || item.y >= rangeEnd) continue;
-        if (item.y < writtenStart) writtenStart = Math.max(0, item.y);
-        if (item.y + ih > writtenEnd) writtenEnd = Math.min(this.rows, item.y + ih);
+        if (hasDirty) {
+          const pad = item.type === 'art' && item.inkHalo ? 1 : 0;
+          const y0 = item.y - pad;
+          const y1 = item.y + ih + pad;
+          let hitsDirty = false;
+          for (const dr of dirtyRows) {
+            if (dr >= y0 && dr < y1) {
+              hitsDirty = true;
+              break;
+            }
+          }
+          if (!hitsDirty) continue;
+        } else {
+          if (item.y + ih <= rangeStart || item.y >= rangeEnd) continue;
+          if (item.y < writtenStart) writtenStart = Math.max(0, item.y);
+          if (item.y + ih > writtenEnd) writtenEnd = Math.min(this.rows, item.y + ih);
+        }
       }
       if (item.type === 'scroll') {
         const entry = this.nodes.get(item.id);
@@ -3454,7 +4007,7 @@ export class FrameMono {
         }
         continue;
       }
-      if (item.type === 'image' || item.type === 'video') continue;
+      if (item.type === 'image' || item.type === 'video' || item.type === 'iframe' || item.type === 'console') continue;
       if (item.type === 'rich') {
         const maxW = item.width ?? this.columns - item.x;
         let col = item.x;
@@ -3630,56 +4183,84 @@ export class FrameMono {
       }
     }
 
-    if (isVirtualized) {
-      this._laidOutStart = writtenStart;
-      this._laidOutEnd = writtenEnd;
-    } else {
-      this._laidOutStart = 0;
-      this._laidOutEnd = this.rows;
+    if (!hasDirty) {
+      if (isVirtualized) {
+        this._laidOutStart = rangeStart;
+        this._laidOutEnd = rangeEnd;
+        this._writtenStart = writtenStart;
+        this._writtenEnd = writtenEnd;
+      } else {
+        this._laidOutStart = 0;
+        this._laidOutEnd = this.rows;
+        this._writtenStart = 0;
+        this._writtenEnd = this.rows;
+      }
+      this.scheduleSyncSelection();
+    } else if (this.hasActiveSelection()) {
+      this.scheduleSyncSelection();
     }
-
-    this.scheduleSyncSelection();
   }
 
-  paintCanvas() {
+  paintCanvas(dirtyRows = null) {
     if (!this.context || this.disposed) return;
+    this._perfRecord('paintCalls');
     const c = this.context;
     const { cellWidth: cw, cellHeight: ch, palette: p } = this;
     const visRows = this.canvasRows || this.rows;
+    let canvasShifted = false;
     let startRow = 0;
     if (this.scrollHost && visRows < this.rows) {
       startRow = Math.max(0, Math.min(this.rows - visRows, Math.floor(this.scrollHost.scrollTop / ch)));
       const nextTop = startRow * ch + 'px';
-      if (this.canvas.style.top !== nextTop) this.canvas.style.top = nextTop;
+      if (this.canvas.style.top !== nextTop) {
+        this.canvas.style.top = nextTop;
+        canvasShifted = true;
+      }
     } else if (this.canvas.style.top !== '0px') {
       this.canvas.style.top = '0px';
+      canvasShifted = true;
     }
     const endRow = Math.min(this.rows, startRow + visRows);
     if (this.scrollHost && (startRow < this._laidOutStart || endRow > this._laidOutEnd)) {
       this.syncVirtualWindow(true);
+      canvasShifted = true;
     }
     const visCols = this.canvasCols || this.columns;
     let startCol = 0;
     if (this.scrollHost && this.scrollAxis === 'x' && visCols < this.columns) {
       startCol = Math.max(0, Math.min(this.columns - visCols, Math.floor(this.scrollHost.scrollLeft / cw)));
       const nextLeft = startCol * cw + 'px';
-      if (this.canvas.style.left !== nextLeft) this.canvas.style.left = nextLeft;
+      if (this.canvas.style.left !== nextLeft) {
+        this.canvas.style.left = nextLeft;
+        canvasShifted = true;
+      }
     } else if (this.canvas.style.left !== '0px') {
       this.canvas.style.left = '0px';
+      canvasShifted = true;
     }
     const endCol = Math.min(this.columns, startCol + visCols);
     const baseFont = `${this.fontSize}px ${this.fontFamily}`;
+    const hasBeforeCells = this._hasActiveBeforeCells();
+    const useDirtyRows =
+      Boolean(dirtyRows && dirtyRows.size > 0) &&
+      !canvasShifted &&
+      !hasBeforeCells;
+    if (useDirtyRows) {
+      this._perfRecord('dirtyRowPaints');
+    }
 
     c.setTransform(this.dpr ?? 1, 0, 0, this.dpr ?? 1, 0, 0);
     c.globalAlpha = 1;
     c.fillStyle = p.background;
-    if (p.background === 'transparent') c.clearRect(0, 0, (endCol - startCol) * cw, (endRow - startRow) * ch);
-    else c.fillRect(0, 0, (endCol - startCol) * cw, (endRow - startRow) * ch);
+    if (!useDirtyRows) {
+      if (p.background === 'transparent') c.clearRect(0, 0, (endCol - startCol) * cw, (endRow - startRow) * ch);
+      else c.fillRect(0, 0, (endCol - startCol) * cw, (endRow - startRow) * ch);
+    }
     c.font = baseFont;
     c.textBaseline = 'middle';
     c.textAlign = 'left';
 
-    if (typeof this.onBeforeCells === 'function') {
+    if (hasBeforeCells) {
       c.save();
       this.onBeforeCells(c, this);
       c.restore();
@@ -3697,9 +4278,25 @@ export class FrameMono {
     const gridCells = this.grid.cells;
 
     for (let y = startRow; y < endRow; y++) {
+      if (useDirtyRows && !dirtyRows.has(y)) continue;
+      const py = (y - startRow) * ch;
+      if (useDirtyRows) {
+        if (curAlpha !== 1) {
+          c.globalAlpha = 1;
+          curAlpha = 1;
+        }
+        if (p.background === 'transparent') {
+          c.clearRect(0, py, (endCol - startCol) * cw, ch);
+        } else {
+          if (curFill !== p.background) {
+            c.fillStyle = p.background;
+            curFill = p.background;
+          }
+          c.fillRect(0, py, (endCol - startCol) * cw, ch);
+        }
+      }
       const row = gridCells[y];
       if (!row) continue;
-      const py = (y - startRow) * ch;
       const midY = py + 0.5 * ch;
 
       // Pass 1: batch contiguous horizontal background fills
@@ -3859,6 +4456,7 @@ export class FrameMono {
       if (curAlpha !== 1) c.globalAlpha = 1;
       for (const u of this.inputUnderlines) {
         if (u.y < startRow || u.y >= endRow) continue;
+        if (useDirtyRows && !dirtyRows.has(u.y)) continue;
         c.fillStyle = u.active ? (p.light ?? p.positive) : p.line;
         c.fillRect((u.x - startCol) * cw, (u.y - startRow + 1) * ch - 1, u.width * cw, 1);
       }
@@ -3867,6 +4465,9 @@ export class FrameMono {
 
   paint() {
     if (!this.context || this.disposed) return;
+    this._visualDirty = false;
+    this._lastRenderGeomVer = this._geometryVersion;
+    this._lastVisualSig = this._visualStateSig();
     this.layoutCells();
     this.paintCanvas();
   }
